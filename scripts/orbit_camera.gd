@@ -1,0 +1,102 @@
+class_name OrbitCamera
+extends Node3D
+
+## Smooth 3D orbit, pan, and zoom camera rig with animated view-preset snapping.
+
+signal camera_rotated(cam_basis: Basis)
+
+@export var target: Vector3 = Vector3.ZERO
+@export var distance: float = 3.6
+@export var min_distance: float = 1.1
+@export var max_distance: float = 10.0
+@export var orbit_sensitivity: float = 0.008
+@export var pan_sensitivity: float = 0.003
+
+var _yaw: float = 0.65
+var _pitch: float = 0.42
+var _target_yaw: float = 0.65
+var _target_pitch: float = 0.42
+var _target_distance: float = 3.6
+var _target_center: Vector3 = Vector3.ZERO
+
+@onready var camera: Camera3D = $Camera3D
+
+
+func _ready() -> void:
+	_apply_transform(true)
+
+
+func _process(delta: float) -> void:
+	var t := clampf(delta * 14.0, 0.0, 1.0)
+	_yaw = lerp_angle(_yaw, _target_yaw, t)
+	_pitch = lerpf(_pitch, _target_pitch, t)
+	distance = lerpf(distance, _target_distance, t)
+	target = target.lerp(_target_center, t)
+	_apply_transform(false)
+
+
+func _apply_transform(immediate: bool) -> void:
+	if immediate:
+		_yaw = _target_yaw
+		_pitch = _target_pitch
+		distance = _target_distance
+		target = _target_center
+
+	var rot := Basis.from_euler(Vector3(-_pitch, _yaw, 0.0), EULER_ORDER_YXZ)
+	var offset := rot * Vector3(0.0, 0.0, distance)
+	global_position = target + offset
+	look_at(target, Vector3.UP)
+	if camera:
+		camera_rotated.emit(global_transform.basis)
+
+
+func orbit_by(delta: Vector2) -> void:
+	_target_yaw -= delta.x * orbit_sensitivity
+	_target_pitch = clampf(_target_pitch + delta.y * orbit_sensitivity, deg_to_rad(-88.0), deg_to_rad(88.0))
+
+
+func pan_by(delta: Vector2) -> void:
+	var right := global_transform.basis.x
+	var up := global_transform.basis.y
+	var factor := distance * pan_sensitivity
+	_target_center += (-right * delta.x + up * delta.y) * factor
+
+
+func zoom_by(factor: float) -> void:
+	_target_distance = clampf(_target_distance * factor, min_distance, max_distance)
+
+
+func zoom_step(delta_amount: float) -> void:
+	_target_distance = clampf(_target_distance + delta_amount, min_distance, max_distance)
+
+
+func reset_view() -> void:
+	_target_yaw = 0.65
+	_target_pitch = 0.42
+	_target_distance = 3.6
+	_target_center = Vector3.ZERO
+
+
+func snap_to_view(view_name: String) -> void:
+	_target_center = Vector3.ZERO
+	match view_name:
+		"front":
+			_target_yaw = 0.0
+			_target_pitch = 0.0
+		"back":
+			_target_yaw = PI
+			_target_pitch = 0.0
+		"right":
+			_target_yaw = PI * 0.5
+			_target_pitch = 0.0
+		"left":
+			_target_yaw = -PI * 0.5
+			_target_pitch = 0.0
+		"top":
+			_target_yaw = 0.0
+			_target_pitch = deg_to_rad(88.0)
+		"bottom":
+			_target_yaw = 0.0
+			_target_pitch = deg_to_rad(-88.0)
+		_:
+			reset_view()
