@@ -459,23 +459,33 @@ size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 22
 text = "brush3D"
 
-[node name="HomeImportBtn" type="Button" parent="UI/ProjectsHome/Margin/VBox/Header"]
-custom_minimum_size = Vector2(96, 40)
+[node name="CreateScroll" type="ScrollContainer" parent="UI/ProjectsHome/Margin/VBox"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+vertical_scroll_mode = 0
+
+[node name="CreateRow" type="HBoxContainer" parent="UI/ProjectsHome/Margin/VBox/CreateScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="HomeImportBtn" type="Button" parent="UI/ProjectsHome/Margin/VBox/CreateScroll/CreateRow"]
+custom_minimum_size = Vector2(98, 40)
 layout_mode = 2
 text = "+ Import"
 
-[node name="HomeSphereBtn" type="Button" parent="UI/ProjectsHome/Margin/VBox/Header"]
-custom_minimum_size = Vector2(78, 40)
+[node name="HomeSphereBtn" type="Button" parent="UI/ProjectsHome/Margin/VBox/CreateScroll/CreateRow"]
+custom_minimum_size = Vector2(86, 40)
 layout_mode = 2
 text = "+ Sphere"
 
-[node name="HomeCubeBtn" type="Button" parent="UI/ProjectsHome/Margin/VBox/Header"]
-custom_minimum_size = Vector2(72, 40)
+[node name="HomeCubeBtn" type="Button" parent="UI/ProjectsHome/Margin/VBox/CreateScroll/CreateRow"]
+custom_minimum_size = Vector2(78, 40)
 layout_mode = 2
 text = "+ Cube"
 
-[node name="HomeTorusBtn" type="Button" parent="UI/ProjectsHome/Margin/VBox/Header"]
-custom_minimum_size = Vector2(74, 40)
+[node name="HomeTorusBtn" type="Button" parent="UI/ProjectsHome/Margin/VBox/CreateScroll/CreateRow"]
+custom_minimum_size = Vector2(82, 40)
 layout_mode = 2
 text = "+ Torus"
 
@@ -494,3 +504,60 @@ size_flags_horizontal = 3
 theme_override_constants/h_separation = 12
 theme_override_constants/v_separation = 12
 columns = 2
+
+[node name="ResolutionModal" type="PanelContainer" parent="UI"]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -165.0
+offset_top = -155.0
+offset_right = 165.0
+offset_bottom = 155.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="VBox" type="VBoxContainer" parent="UI/ResolutionModal"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Title" type="Label" parent="UI/ResolutionModal/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "Texture Resolution"
+horizontal_alignment = 1
+
+[node name="Sub" type="Label" parent="UI/ResolutionModal/VBox"]
+modulate = Color(0.7, 0.74, 0.82, 1)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "Choose canvas resolution for this model:"
+horizontal_alignment = 1
+
+[node name="Res128Btn" type="Button" parent="UI/ResolutionModal/VBox"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+text = "128 x 128  (Pixel Art)"
+
+[node name="Res256Btn" type="Button" parent="UI/ResolutionModal/VBox"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+text = "256 x 256  (Crisp Low-Poly)"
+
+[node name="Res512Btn" type="Button" parent="UI/ResolutionModal/VBox"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+text = "512 x 512  (Recommended)"
+
+[node name="Res1024Btn" type="Button" parent="UI/ResolutionModal/VBox"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+text = "1024 x 1024  (High Detail)"
+
+[node name="CancelResBtn" type="Button" parent="UI/ResolutionModal/VBox"]
+custom_minimum_size = Vector2(0, 34)
+layout_mode = 2
+text = "Cancel"

@@ -76,7 +76,7 @@ static func _read_project_metadata(path: String, fallback_id: String) -> Diction
 	return info
 
 
-static func save_project(project_id: String, display_name: String, model_root: Node3D, base_images: Array[Image], thumb_img: Image = null) -> Dictionary:
+static func save_project(project_id: String, display_name: String, model_root: Node3D, base_images: Array[Image], thumb_img: Image = null, tex_size: int = 512) -> Dictionary:
 	_ensure_dir()
 	var safe_id := sanitize_id(project_id)
 	var path := "%s/%s.b3d" % [PROJECTS_DIR, safe_id]
@@ -103,6 +103,7 @@ static func save_project(project_id: String, display_name: String, model_root: N
 	var meta := {
 		"id": safe_id,
 		"name": display_name if not display_name.strip_edges().is_empty() else safe_id,
+		"tex_size": tex_size,
 		"updated_at": int(Time.get_unix_time_from_system())
 	}
 	zip.start_file("meta.json")
@@ -146,10 +147,12 @@ static func load_project(project_id: String) -> Dictionary:
 		return {"ok": false, "error": "Invalid project archive"}
 
 	var display_name := safe_id
+	var tex_size := 0
 	if reader.file_exists("meta.json"):
 		var parsed = JSON.parse_string(reader.read_file("meta.json").get_string_from_utf8())
 		if parsed is Dictionary:
 			display_name = str(parsed.get("name", safe_id))
+			tex_size = int(parsed.get("tex_size", 0))
 
 	var glb_bytes := reader.read_file("model.glb")
 	var base_imgs: Array[Image] = []
@@ -174,7 +177,7 @@ static func load_project(project_id: String) -> Dictionary:
 	if root == null:
 		return {"ok": false, "error": "Failed to generate project scene"}
 
-	return {"ok": true, "id": safe_id, "name": display_name, "node": root, "base_images": base_imgs, "error": ""}
+	return {"ok": true, "id": safe_id, "name": display_name, "tex_size": tex_size, "node": root, "base_images": base_imgs, "error": ""}
 
 
 static func delete_project(project_id: String) -> bool:

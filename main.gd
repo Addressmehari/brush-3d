@@ -65,11 +65,18 @@ const PALETTE_COLORS: Array[Color] = [
 @onready var hardness_value_label: Label = $UI/ColorPopover/VBox/HardnessRow/HardnessValueLabel
 
 @onready var projects_home: PanelContainer = $UI/ProjectsHome
-@onready var home_import_btn: Button = $UI/ProjectsHome/Margin/VBox/Header/HomeImportBtn
-@onready var home_sphere_btn: Button = $UI/ProjectsHome/Margin/VBox/Header/HomeSphereBtn
-@onready var home_cube_btn: Button = $UI/ProjectsHome/Margin/VBox/Header/HomeCubeBtn
-@onready var home_torus_btn: Button = $UI/ProjectsHome/Margin/VBox/Header/HomeTorusBtn
+@onready var home_import_btn: Button = $UI/ProjectsHome/Margin/VBox/CreateScroll/CreateRow/HomeImportBtn
+@onready var home_sphere_btn: Button = $UI/ProjectsHome/Margin/VBox/CreateScroll/CreateRow/HomeSphereBtn
+@onready var home_cube_btn: Button = $UI/ProjectsHome/Margin/VBox/CreateScroll/CreateRow/HomeCubeBtn
+@onready var home_torus_btn: Button = $UI/ProjectsHome/Margin/VBox/CreateScroll/CreateRow/HomeTorusBtn
 @onready var projects_grid: GridContainer = $UI/ProjectsHome/Margin/VBox/HomeScroll/ProjectsGrid
+
+@onready var resolution_modal: PanelContainer = $UI/ResolutionModal
+@onready var res_128_btn: Button = $UI/ResolutionModal/VBox/Res128Btn
+@onready var res_256_btn: Button = $UI/ResolutionModal/VBox/Res256Btn
+@onready var res_512_btn: Button = $UI/ResolutionModal/VBox/Res512Btn
+@onready var res_1024_btn: Button = $UI/ResolutionModal/VBox/Res1024Btn
+@onready var cancel_res_btn: Button = $UI/ResolutionModal/VBox/CancelResBtn
 
 @onready var inspector_panel: PanelContainer = $UI/InspectorPanel
 @onready var show_all_btn: Button = $UI/InspectorPanel/VBox/Header/ShowAllBtn
@@ -79,6 +86,9 @@ const PALETTE_COLORS: Array[Color] = [
 var _current_model: Node3D = null
 var _active_project_id: String = ""
 var _active_project_name: String = ""
+var _active_tex_size: int = 512
+var _pending_import_path: String = ""
+var _pending_sample_kind: String = ""
 var _project_dirty: bool = false
 var _auto_save_timer: Timer
 var _tool_mode: ToolMode = ToolMode.PAINT
@@ -114,10 +124,11 @@ var _is_ui_hidden: bool = false
 
 
 func _ready() -> void:
-	# Scale UI cleanly for high-DPI mobile screens
+	# Scale UI cleanly for high-DPI mobile screens without overflowing narrow portrait widths
 	if OS.has_feature("mobile") or OS.has_feature("android"):
-		var dpi := float(DisplayServer.screen_get_dpi())
-		var scale_f := clampf(dpi / 175.0, 1.85, 2.45) if dpi > 0.0 else 2.05
+		var win_size := get_window().size
+		var short_side := minf(float(win_size.x), float(win_size.y))
+		var scale_f := clampf(short_side / 580.0, 1.25, 1.80) if short_side > 0.0 else 1.65
 		get_window().content_scale_factor = scale_f
 
 	# Wire camera -> gizmo sync
@@ -185,7 +196,21 @@ func _ready() -> void:
 	)
 	$UI.add_child(_confirm_dialog)
 
-	# Wire ProjectsHome buttons
+	# Wire ProjectsHome & ResolutionModal buttons
+	res_128_btn.pressed.connect(func(): _on_resolution_chosen(128))
+	res_256_btn.pressed.connect(func(): _on_resolution_chosen(256))
+	res_512_btn.pressed.connect(func(): _on_resolution_chosen(512))
+	res_1024_btn.pressed.connect(func(): _on_resolution_chosen(1024))
+	cancel_res_btn.pressed.connect(func():
+		resolution_modal.visible = false
+		_pending_import_path = ""
+		_pending_sample_kind = ""
+	)
+	_style_mirror_axis_btn(res_512_btn, Color(0.24, 0.55, 0.98))
+	var rec_sb := res_512_btn.get_theme_stylebox("pressed") as StyleBoxFlat
+	if rec_sb:
+		res_512_btn.add_theme_stylebox_override("normal", rec_sb)
+
 	home_import_btn.pressed.connect(_on_import_pressed)
 	home_import_btn.modulate = Color(0.75, 0.88, 1.0)
 	home_sphere_btn.pressed.connect(func(): _create_new_sample_project("sphere"))
@@ -889,7 +914,7 @@ func _perform_auto_save() -> void:
 	if _current_model == null or _active_project_id.is_empty():
 		return
 	var thumb := _capture_thumbnail()
-	var res := ProjectStorage.save_project(_active_project_id, _active_project_name, _current_model, paint_canvas.get_base_images(), thumb)
+	var res := ProjectStorage.save_project(_active_project_id, _active_project_name, _current_model, paint_canvas.get_base_images(), thumb, _active_tex_size)
 	if res["ok"]:
 		_project_dirty = false
 		status_label.text = "%s • Saved" % _active_project_name
@@ -927,22 +952,21 @@ func _on_load_project(project_id: String) -> void:
 		return
 	_active_project_id = res["id"]
 	_active_project_name = res["name"]
+	var saved_tex: int = int(res.get("tex_size", 0))
+	if saved_tex > 0:
+		_active_tex_size = saved_tex
 	_project_dirty = false
 	_show_editor_ui()
-	_set_active_model(res["node"], "%s • Saved" % _active_project_name)
+	_set_active_model(res["node"], "%s • Saved" % _active_project_name, saved_tex)
 	var base_imgs: Array[Image] = res["base_images"]
 	if not base_imgs.is_empty():
 		paint_canvas.set_base_images(base_imgs)
 
 
 func _create_new_sample_project(kind: String) -> void:
-	_active_project_id = ProjectStorage.generate_id(kind)
-	_active_project_name = kind.capitalize()
-	_project_dirty = true
-	_show_editor_ui()
-	var model := ModelImporter.create_sample_model(kind)
-	_set_active_model(model, _active_project_name)
-	_auto_save_timer.start()
+	_pending_sample_kind = kind
+	_pending_import_path = ""
+	_fade_in_control(resolution_modal, 0.14)
 
 
 func _update_history_buttons() -> void:
@@ -1039,25 +1063,46 @@ func _load_sample_model(kind: String) -> void:
 	_active_project_name = kind.capitalize()
 	_project_dirty = true
 	var model := ModelImporter.create_sample_model(kind)
-	_set_active_model(model, _active_project_name)
+	_set_active_model(model, _active_project_name, _active_tex_size)
 	_auto_save_timer.start()
 
 
 func _on_file_selected(path: String) -> void:
-	status_label.text = "Loading %s..." % path.get_file()
-	var res := ModelImporter.import_model(path)
-	if not res["ok"]:
-		status_label.text = res["error"]
-		return
-	_active_project_id = ProjectStorage.generate_id(path.get_file().get_basename())
-	_active_project_name = path.get_file().get_basename()
-	_project_dirty = true
-	_show_editor_ui()
-	_set_active_model(res["node"], _active_project_name)
-	_auto_save_timer.start()
+	_pending_import_path = path
+	_pending_sample_kind = ""
+	_fade_in_control(resolution_modal, 0.14)
 
 
-func _set_active_model(model: Node3D, display_name: String) -> void:
+func _on_resolution_chosen(tex_size: int) -> void:
+	resolution_modal.visible = false
+	_active_tex_size = tex_size
+	if not _pending_import_path.is_empty():
+		var path := _pending_import_path
+		_pending_import_path = ""
+		status_label.text = "Loading %s..." % path.get_file()
+		var res := ModelImporter.import_model(path)
+		if not res["ok"]:
+			status_label.text = res["error"]
+			return
+		_active_project_id = ProjectStorage.generate_id(path.get_file().get_basename())
+		_active_project_name = path.get_file().get_basename()
+		_project_dirty = true
+		_show_editor_ui()
+		_set_active_model(res["node"], _active_project_name, _active_tex_size)
+		_auto_save_timer.start()
+	elif not _pending_sample_kind.is_empty():
+		var kind := _pending_sample_kind
+		_pending_sample_kind = ""
+		_active_project_id = ProjectStorage.generate_id(kind)
+		_active_project_name = kind.capitalize()
+		_project_dirty = true
+		_show_editor_ui()
+		var model := ModelImporter.create_sample_model(kind)
+		_set_active_model(model, _active_project_name, _active_tex_size)
+		_auto_save_timer.start()
+
+
+func _set_active_model(model: Node3D, display_name: String, tex_size: int = 0) -> void:
 	if _current_model != null:
 		_current_model.queue_free()
 		_current_model = null
@@ -1065,7 +1110,7 @@ func _set_active_model(model: Node3D, display_name: String) -> void:
 	_current_model = model
 	model_container.add_child(_current_model)
 	ModelImporter.prepare_and_normalize_model(_current_model)
-	paint_canvas.setup_model(_current_model)
+	paint_canvas.setup_model(_current_model, tex_size)
 	orbit_camera.reset_view()
 	status_label.text = display_name
 

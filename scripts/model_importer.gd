@@ -254,7 +254,7 @@ static func _get_relative_transform(ancestor: Node3D, target: Node3D) -> Transfo
 	return xform
 
 
-static func ensure_uvs_on_mesh(mesh: Mesh, force_atlas: bool = false) -> ArrayMesh:
+static func ensure_uvs_on_mesh(mesh: Mesh, force_atlas: bool = false, tex_size: int = 512) -> ArrayMesh:
 	if mesh == null:
 		return null
 
@@ -269,7 +269,7 @@ static func ensure_uvs_on_mesh(mesh: Mesh, force_atlas: bool = false) -> ArrayMe
 				kept_mesh.surface_set_material(surf_idx, mat)
 		return kept_mesh
 
-	return _build_non_overlapping_atlas_mesh(mesh)
+	return _build_non_overlapping_atlas_mesh(mesh, tex_size)
 
 
 static func _mesh_needs_atlas_uvs(mesh: Mesh) -> bool:
@@ -308,7 +308,7 @@ static func _mesh_needs_atlas_uvs(mesh: Mesh) -> bool:
 	return false
 
 
-static func _build_non_overlapping_atlas_mesh(mesh: Mesh) -> ArrayMesh:
+static func _build_non_overlapping_atlas_mesh(mesh: Mesh, tex_size: int = 512) -> ArrayMesh:
 	var new_mesh := ArrayMesh.new()
 	for surf_idx in range(mesh.get_surface_count()):
 		var arrays := mesh.surface_get_arrays(surf_idx)
@@ -327,16 +327,25 @@ static func _build_non_overlapping_atlas_mesh(mesh: Mesh) -> ArrayMesh:
 		if tri_count <= 0:
 			continue
 
-		var cell_count := ceili(float(tri_count) / 2.0)
-		var grid_side := maxi(1, ceili(sqrt(float(cell_count))))
-		var cell_size := 1.0 / float(grid_side)
-		var pad := clampf(cell_size * 0.09, 0.0015, cell_size * 0.14)
-
 		out_verts.resize(tri_count * 3)
 		out_normals.resize(tri_count * 3)
 		out_uvs.resize(tri_count * 3)
 
+		var tri_p0: Array[Vector2] = []
+		var tri_p1: Array[Vector2] = []
+		var tri_p2: Array[Vector2] = []
+		var tri_sizes: Array[Vector2] = []
+		tri_p0.resize(tri_count)
+		tri_p1.resize(tri_count)
+		tri_p2.resize(tri_count)
+		tri_sizes.resize(tri_count)
+
+		var total_area := 0.0
+		var order: Array[int] = []
+		order.resize(tri_count)
+
 		for t in range(tri_count):
+			order[t] = t
 			var i0: int = indices[t * 3] if (indices != null and indices.size() > 0) else (t * 3)
 			var i1: int = indices[t * 3 + 1] if (indices != null and indices.size() > 0) else (t * 3 + 1)
 			var i2: int = indices[t * 3 + 2] if (indices != null and indices.size() > 0) else (t * 3 + 2)
@@ -352,27 +361,97 @@ static func _build_non_overlapping_atlas_mesh(mesh: Mesh) -> ArrayMesh:
 			out_verts[base] = v0
 			out_verts[base + 1] = v1
 			out_verts[base + 2] = v2
-
 			out_normals[base] = normals[i0] if i0 < normals.size() else face_n
 			out_normals[base + 1] = normals[i1] if i1 < normals.size() else face_n
 			out_normals[base + 2] = normals[i2] if i2 < normals.size() else face_n
 
-			var cell_idx := t / 2
-			var cx := cell_idx % grid_side
-			var cy := cell_idx / grid_side
-			var x0 := float(cx) * cell_size
-			var y0 := float(cy) * cell_size
-			var x1 := x0 + cell_size
-			var y1 := y0 + cell_size
-
-			if t % 2 == 0:
-				out_uvs[base] = Vector2(x0 + pad, y0 + pad)
-				out_uvs[base + 1] = Vector2(x1 - pad * 2.2, y0 + pad)
-				out_uvs[base + 2] = Vector2(x0 + pad, y1 - pad * 2.2)
+			# Axis-aligned orthogonal projection so adjacent faces share the same square pixel grid
+			var an := face_n.abs()
+			var p0: Vector2
+			var p1: Vector2
+			var p2: Vector2
+			if an.x >= an.y and an.x >= an.z:
+				p0 = Vector2(v0.z, v0.y)
+				p1 = Vector2(v1.z, v1.y)
+				p2 = Vector2(v2.z, v2.y)
+			elif an.y >= an.x and an.y >= an.z:
+				p0 = Vector2(v0.x, v0.z)
+				p1 = Vector2(v1.x, v1.z)
+				p2 = Vector2(v2.x, v2.z)
 			else:
-				out_uvs[base] = Vector2(x1 - pad, y1 - pad)
-				out_uvs[base + 1] = Vector2(x0 + pad * 2.2, y1 - pad)
-				out_uvs[base + 2] = Vector2(x1 - pad, y0 + pad * 2.2)
+				p0 = Vector2(v0.x, v0.y)
+				p1 = Vector2(v1.x, v1.y)
+				p2 = Vector2(v2.x, v2.y)
+
+			var min_p := Vector2(minf(p0.x, minf(p1.x, p2.x)), minf(p0.y, minf(p1.y, p2.y)))
+			var max_p := Vector2(maxf(p0.x, maxf(p1.x, p2.x)), maxf(p0.y, maxf(p1.y, p2.y)))
+			var sz := (max_p - min_p).max(Vector2(0.002, 0.002))
+
+			tri_p0[t] = p0 - min_p
+			tri_p1[t] = p1 - min_p
+			tri_p2[t] = p2 - min_p
+			tri_sizes[t] = sz
+			total_area += sz.x * sz.y
+
+		# Sort tallest triangles first for tight shelf packing
+		order.sort_custom(func(a: int, b: int) -> bool:
+			return tri_sizes[a].y > tri_sizes[b].y
+		)
+
+		var pad := maxf(0.0022, 1.6 / float(maxi(tex_size, 128)))
+		var uv_scale := sqrt(0.62 / maxf(total_area, 1e-6))
+		var packed := false
+		for _attempt in range(6):
+			var cur_x := pad
+			var cur_y := pad
+			var shelf_h := 0.0
+			var overflow := false
+
+			for t in order:
+				var sz: Vector2 = tri_sizes[t] * uv_scale
+				var w := sz.x
+				var h := sz.y
+				if w > 1.0 - pad * 2.0:
+					overflow = true
+					break
+				if cur_x + w + pad > 1.0:
+					cur_x = pad
+					cur_y += shelf_h + pad
+					shelf_h = 0.0
+				if cur_y + h + pad > 1.0:
+					overflow = true
+					break
+
+				var base := t * 3
+				var origin := Vector2(cur_x, cur_y)
+				out_uvs[base] = origin + tri_p0[t] * uv_scale
+				out_uvs[base + 1] = origin + tri_p1[t] * uv_scale
+				out_uvs[base + 2] = origin + tri_p2[t] * uv_scale
+
+				cur_x += w + pad
+				shelf_h = maxf(shelf_h, h)
+
+			if not overflow:
+				packed = true
+				break
+			uv_scale *= 0.84
+
+		# Fallback uniform grid if an extreme mesh still overflowed
+		if not packed:
+			var grid_side := maxi(1, ceili(sqrt(float(tri_count))))
+			var cell_size := 1.0 / float(grid_side)
+			var c_pad := clampf(cell_size * 0.08, 0.0015, cell_size * 0.14)
+			var usable := maxf(cell_size - c_pad * 2.0, 0.0001)
+			for t in range(tri_count):
+				var cx := t % grid_side
+				var cy := t / grid_side
+				var origin := Vector2(float(cx) * cell_size + c_pad, float(cy) * cell_size + c_pad)
+				var sz: Vector2 = tri_sizes[t]
+				var s := usable / maxf(sz.x, sz.y)
+				var base := t * 3
+				out_uvs[base] = origin + tri_p0[t] * s
+				out_uvs[base + 1] = origin + tri_p1[t] * s
+				out_uvs[base + 2] = origin + tri_p2[t] * s
 
 		var new_arrays := []
 		new_arrays.resize(Mesh.ARRAY_MAX)

@@ -225,7 +225,12 @@ func _push_undo_entry(entry: Array) -> void:
 	history_changed.emit()
 
 
-func setup_model(model_root: Node3D) -> void:
+func setup_model(model_root: Node3D, custom_tex_size: int = 0) -> void:
+	if custom_tex_size > 0:
+		TEX_SIZE = clampi(custom_tex_size, 128, 2048)
+	else:
+		TEX_SIZE = 512 if (OS.has_feature("mobile") or OS.has_feature("android")) else 1024
+
 	_targets.clear()
 	_colliders.clear()
 	_undo_stack.clear()
@@ -252,7 +257,7 @@ func setup_model(model_root: Node3D) -> void:
 
 		var existing_tex := _extract_existing_albedo_texture(mi)
 		# Force non-overlapping atlas UVs when untextured so extruded/overlapping UVs never bleed
-		mi.mesh = ModelImporter.ensure_uvs_on_mesh(mi.mesh, existing_tex == null)
+		mi.mesh = ModelImporter.ensure_uvs_on_mesh(mi.mesh, existing_tex == null, TEX_SIZE)
 
 		# Create collision for raycasting
 		var body := StaticBody3D.new()
@@ -275,7 +280,7 @@ func setup_model(model_root: Node3D) -> void:
 				if src_img.is_compressed():
 					src_img.decompress()
 				src_img.convert(Image.FORMAT_RGBA8)
-				src_img.resize(TEX_SIZE, TEX_SIZE, Image.INTERPOLATE_BILINEAR)
+				src_img.resize(TEX_SIZE, TEX_SIZE, Image.INTERPOLATE_NEAREST)
 				img.copy_from(src_img)
 			else:
 				img.fill(DEFAULT_BASE_COLOR)
@@ -287,7 +292,7 @@ func setup_model(model_root: Node3D) -> void:
 
 		var mat := StandardMaterial3D.new()
 		mat.albedo_texture = tex
-		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 		mat.roughness = 0.72
 		mat.metallic = 0.05
 		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -609,10 +614,10 @@ func _paint_triangle(img: Image, base_img: Image, tri: Dictionary, center: Vecto
 	var min_v := minf(uv0.y, minf(uv1.y, uv2.y))
 	var max_v := maxf(uv0.y, maxf(uv1.y, uv2.y))
 
-	var px_min := clampi(int(floor(min_u * TEX_SIZE)) - 2, 0, TEX_SIZE - 1)
-	var px_max := clampi(int(ceil(max_u * TEX_SIZE)) + 2, 0, TEX_SIZE - 1)
-	var py_min := clampi(int(floor(min_v * TEX_SIZE)) - 2, 0, TEX_SIZE - 1)
-	var py_max := clampi(int(ceil(max_v * TEX_SIZE)) + 2, 0, TEX_SIZE - 1)
+	var px_min := clampi(int(floor(min_u * TEX_SIZE)) - 1, 0, TEX_SIZE - 1)
+	var px_max := clampi(int(ceil(max_u * TEX_SIZE)) + 1, 0, TEX_SIZE - 1)
+	var py_min := clampi(int(floor(min_v * TEX_SIZE)) - 1, 0, TEX_SIZE - 1)
+	var py_max := clampi(int(ceil(max_v * TEX_SIZE)) + 1, 0, TEX_SIZE - 1)
 
 	var v0: Vector3 = tri["v0"]
 	var v1: Vector3 = tri["v1"]
@@ -626,7 +631,7 @@ func _paint_triangle(img: Image, base_img: Image, tri: Dictionary, center: Vecto
 	var inv_denom := 1.0 / denom
 
 	var uv_span := maxf(max_u - min_u, max_v - min_v)
-	var edge_margin := clampf(1.35 / maxf(uv_span * float(TEX_SIZE), 1.0), 0.04, 0.28)
+	var edge_margin := clampf(0.75 / maxf(uv_span * float(TEX_SIZE), 1.0), 0.02, 0.22)
 
 	var changed := false
 	var inv_tex := 1.0 / float(TEX_SIZE)
