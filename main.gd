@@ -84,6 +84,8 @@ var _mouse_orbit_from_bg := false
 var _mouse_right_down := false
 var _mouse_middle_down := false
 var _swatch_buttons: Array[Button] = []
+var _two_finger_tap_start_ms := 0
+var _two_finger_moved := false
 
 
 func _ready() -> void:
@@ -503,12 +505,20 @@ func _unhandled_input(event: InputEvent) -> void:
 				_is_painting = false
 				_is_orbiting_touch = false
 				paint_canvas.end_stroke()
+				if _touches.size() == 2:
+					_two_finger_tap_start_ms = Time.get_ticks_msec()
+					_two_finger_moved = false
 		else:
 			_touches.erase(event.index)
 			if _touches.is_empty():
 				_is_painting = false
 				_is_orbiting_touch = false
 				paint_canvas.end_stroke()
+				if _two_finger_tap_start_ms > 0 and not _two_finger_moved:
+					if (Time.get_ticks_msec() - _two_finger_tap_start_ms) < 320:
+						paint_canvas.undo()
+				_two_finger_tap_start_ms = 0
+				_two_finger_moved = false
 		return
 
 	if event is InputEventScreenDrag:
@@ -517,6 +527,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_touches[drag.index] = drag.position
 
 		if _touches.size() >= 2:
+			if drag.relative.length() > 4.0:
+				_two_finger_moved = true
 			# 2-finger pinch zoom & orbit
 			var keys := _touches.keys()
 			var other_idx: int = keys[0] if keys[1] == drag.index else keys[1]

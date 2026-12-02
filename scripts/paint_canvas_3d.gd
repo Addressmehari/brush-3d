@@ -13,6 +13,7 @@ const TEX_SIZE := 1024
 const GRID_CELL_SIZE := 0.22
 const MAX_UNDO_STEPS := 15
 const DEFAULT_BASE_COLOR := Color(0.92, 0.92, 0.94, 1.0)
+const FILL_COLOR_TOLERANCE := 0.22
 
 @export var brush_radius: float = 0.12
 @export var brush_color: Color = Color(0.92, 0.25, 0.25, 1.0)
@@ -135,6 +136,7 @@ func undo() -> bool:
 			redo_entry.append({"idx": idx, "image": curr_img.duplicate()})
 			curr_img.copy_from(prev_img)
 			(_targets[idx]["texture"] as ImageTexture).update(curr_img)
+			(_targets[idx]["tri_mixed"] as PackedByteArray).fill(1)
 	_redo_stack.append(redo_entry)
 	history_changed.emit()
 	return true
@@ -153,6 +155,7 @@ func redo() -> bool:
 			undo_entry.append({"idx": idx, "image": curr_img.duplicate()})
 			curr_img.copy_from(next_img)
 			(_targets[idx]["texture"] as ImageTexture).update(curr_img)
+			(_targets[idx]["tri_mixed"] as PackedByteArray).fill(1)
 	_undo_stack.append(undo_entry)
 	history_changed.emit()
 	return true
@@ -168,6 +171,12 @@ func clear_paint() -> void:
 		img.copy_from(base_img)
 		var tex: ImageTexture = target["texture"]
 		tex.update(img)
+		if target["has_base_tex"]:
+			(target["tri_mixed"] as PackedByteArray).fill(1)
+		else:
+			(target["tri_mixed"] as PackedByteArray).fill(0)
+			var cols: PackedColorArray = target["tri_solid_color"]
+			cols.fill(DEFAULT_BASE_COLOR)
 	if not undo_entry.is_empty():
 		_push_undo_entry(undo_entry)
 
@@ -269,6 +278,14 @@ func setup_model(model_root: Node3D) -> void:
 		tri_visible.resize(tris.size())
 		tri_visible.fill(1)
 
+		var tri_mixed := PackedByteArray()
+		tri_mixed.resize(tris.size())
+		tri_mixed.fill(1 if existing_tex != null else 0)
+
+		var tri_solid_color := PackedColorArray()
+		tri_solid_color.resize(tris.size())
+		tri_solid_color.fill(DEFAULT_BASE_COLOR)
+
 		var target_idx := _targets.size()
 		var target_dict := {
 			"mesh_instance": mi,
@@ -276,9 +293,12 @@ func setup_model(model_root: Node3D) -> void:
 			"col_shape": col_shape,
 			"image": img,
 			"base_image": base_img,
+			"has_base_tex": existing_tex != null,
 			"texture": tex,
 			"triangles": tris,
 			"tri_visible": tri_visible,
+			"tri_mixed": tri_mixed,
+			"tri_solid_color": tri_solid_color,
 			"grid": grid,
 			"aabb": model_aabb,
 			"dirty": false
@@ -512,6 +532,7 @@ func _dab_sphere(center: Vector3, hit_normal: Vector3) -> void:
 							_ensure_before_snapshot(target_idx)
 
 						if _paint_triangle(img, base_img, tri, center, r, r_sq):
+							(target["tri_mixed"] as PackedByteArray)[ti] = 1
 							modified = true
 
 		if modified:
@@ -658,7 +679,6 @@ func fill_at_screen_pos(camera: Camera3D, screen_pos: Vector2) -> bool:
 	var fill_alpha := brush_color.a * brush_opacity
 
 	for p in points:
-		# Find closest target & triangle for this point (direct hit or mirrored)
 		var best_target_idx := -1
 		var best_tri_idx := -1
 		var best_dist_sq := INF
@@ -671,8 +691,13 @@ func fill_at_screen_pos(camera: Camera3D, screen_pos: Vector2) -> bool:
 			var tri_idx := _find_closest_triangle(target, p)
 			if tri_idx >= 0:
 				var tri: Dictionary = (target["triangles"] as Array)[tri_idx]
-				var center: Vector3 = ((tri["v0"] as Vector3) + (tri["v1"] as Vector3) + (tri["v2"] as Vector3)) / 3.0
-				var d_sq := center.distance_squared_to(p)
+				var bary := _barycentric_3d(p, tri["v0"], tri["v1"], tri["v2"])
+				var clamped := Vector3(maxf(bary.x, 0.0), maxf(bary.y, 0.0), maxf(bary.z, 0.0))
+				var s := clamped.x + clamped.y + clamped.z
+				if s > 1e-6:
+					clamped /= s
+				var closest := (tri["v0"] as Vector3) * clamped.x + (tri["v1"] as Vector3) * clamped.y + (tri["v2"] as Vector3) * clamped.z
+				var d_sq := closest.distance_squared_to(p)
 				if d_sq < best_dist_sq:
 					best_dist_sq = d_sq
 					best_target_idx = ti
@@ -682,11 +707,8 @@ func fill_at_screen_pos(camera: Camera3D, screen_pos: Vector2) -> bool:
 			continue
 
 		var target := _targets[best_target_idx]
-		var island := _get_connected_island(target, best_tri_idx)
-		if island.is_empty():
-			continue
-
 		var img: Image = target["image"]
+
 		# Snapshot once per target before modifying
 		var already_snapped := false
 		for item in undo_entry:
@@ -696,15 +718,292 @@ func fill_at_screen_pos(camera: Camera3D, screen_pos: Vector2) -> bool:
 		if not already_snapped:
 			undo_entry.append({"idx": best_target_idx, "image": img.duplicate()})
 
-		var tris: Array[Dictionary] = target["triangles"]
-		for tri_i in island:
-			_fill_triangle(img, tris[tri_i], target_rgb, fill_alpha)
-		(target["texture"] as ImageTexture).update(img)
-		filled_any = true
+		if _flood_fill_surface(target, best_tri_idx, p, target_rgb, fill_alpha):
+			(target["texture"] as ImageTexture).update(img)
+			filled_any = true
 
 	if filled_any and not undo_entry.is_empty():
 		_push_undo_entry(undo_entry)
 	return filled_any
+
+
+func _ensure_edge_neighbors(target: Dictionary) -> void:
+	if target.has("edge_neighbors"):
+		return
+	var tris: Array[Dictionary] = target["triangles"]
+	var edge_map: Dictionary = {}
+	var edge_neighbors: Array[PackedInt32Array] = []
+	edge_neighbors.resize(tris.size())
+
+	for i in range(tris.size()):
+		edge_neighbors[i] = PackedInt32Array([-1, -1, -1])
+		var tri := tris[i]
+		var qs: Array[Vector3i] = []
+		for k in ["v0", "v1", "v2"]:
+			var v: Vector3 = tri[k]
+			qs.append(Vector3i(int(round(v.x * 1000.0)), int(round(v.y * 1000.0)), int(round(v.z * 1000.0))))
+
+		for e in range(3):
+			var qa := qs[e]
+			var qb := qs[(e + 1) % 3]
+			var key := _edge_key(qa, qb)
+			if not edge_map.has(key):
+				edge_map[key] = []
+			(edge_map[key] as Array).append(Vector2i(i, e))
+
+	for entries in edge_map.values():
+		var arr: Array = entries
+		if arr.size() == 2:
+			var a: Vector2i = arr[0]
+			var b: Vector2i = arr[1]
+			edge_neighbors[a.x][a.y] = b.x
+			edge_neighbors[b.x][b.y] = a.x
+		elif arr.size() > 2:
+			for idx_a in range(arr.size()):
+				var a: Vector2i = arr[idx_a]
+				var b: Vector2i = arr[(idx_a + 1) % arr.size()]
+				edge_neighbors[a.x][a.y] = b.x
+
+	target["edge_neighbors"] = edge_neighbors
+
+
+static func _edge_key(a: Vector3i, b: Vector3i) -> String:
+	var first := a
+	var second := b
+	if b.x < a.x or (b.x == a.x and (b.y < a.y or (b.y == a.y and b.z < a.z))):
+		first = b
+		second = a
+	return "%d,%d,%d|%d,%d,%d" % [first.x, first.y, first.z, second.x, second.y, second.z]
+
+
+static func _color_matches(a: Color, b: Color, tol_sq: float) -> bool:
+	var dr := a.r - b.r
+	var dg := a.g - b.g
+	var db := a.b - b.b
+	return (dr * dr + dg * dg + db * db) <= tol_sq
+
+
+func _flood_fill_surface(target: Dictionary, start_tri: int, start_pos: Vector3, target_rgb: Color, fill_alpha: float) -> bool:
+	_ensure_edge_neighbors(target)
+	var tris: Array[Dictionary] = target["triangles"]
+	var tri_vis: PackedByteArray = target["tri_visible"]
+	var tri_mixed: PackedByteArray = target["tri_mixed"]
+	var tri_solid: PackedColorArray = target["tri_solid_color"]
+	var edge_neighbors: Array[PackedInt32Array] = target["edge_neighbors"]
+	var img: Image = target["image"]
+
+	var s_tri := tris[start_tri]
+	var s_bary := _barycentric_3d(start_pos, s_tri["v0"], s_tri["v1"], s_tri["v2"])
+	var s_uv: Vector2 = s_tri["uv0"] * s_bary.x + s_tri["uv1"] * s_bary.y + s_tri["uv2"] * s_bary.z
+	var start_px := clampi(int(s_uv.x * float(TEX_SIZE)), 0, TEX_SIZE - 1)
+	var start_py := clampi(int(s_uv.y * float(TEX_SIZE)), 0, TEX_SIZE - 1)
+
+	var seed_color := img.get_pixel(start_px, start_py)
+	if fill_alpha >= 0.99 and _color_matches(seed_color, target_rgb, 0.001):
+		return false
+
+	var tol_sq := FILL_COLOR_TOLERANCE * FILL_COLOR_TOLERANCE
+	var tri_count := tris.size()
+	var tri_visited := PackedByteArray()
+	tri_visited.resize(tri_count)
+	tri_visited.fill(0)
+
+	var visited := PackedByteArray()
+	visited.resize(TEX_SIZE * TEX_SIZE)
+	visited.fill(0)
+
+	var tri_uv_cache: Array = []
+	tri_uv_cache.resize(tri_count)
+
+	var tri_queue: Array[int] = []
+	var uniform_tris: Array[int] = []
+	var queue_tri: Array[int] = []
+	var queue_px: Array[int] = []
+	var queue_py: Array[int] = []
+	var filled_pixels: Array[Vector2i] = []
+
+	if tri_mixed[start_tri] == 0:
+		if _color_matches(tri_solid[start_tri], seed_color, tol_sq):
+			tri_visited[start_tri] = 1
+			tri_queue.append(start_tri)
+	else:
+		visited[start_py * TEX_SIZE + start_px] = 1
+		queue_tri.append(start_tri)
+		queue_px.append(start_px)
+		queue_py.append(start_py)
+
+	var inv_tex := 1.0 / float(TEX_SIZE)
+	var tri_head := 0
+	var px_head := 0
+
+	while tri_head < tri_queue.size() or px_head < queue_tri.size():
+		# 1. Fast triangle-level flood for uniform triangles
+		while tri_head < tri_queue.size():
+			var uti: int = tri_queue[tri_head]
+			tri_head += 1
+			if tri_vis[uti] == 0:
+				continue
+			uniform_tris.append(uti)
+
+			var utri := tris[uti]
+			var u_nbs := edge_neighbors[uti]
+			var u_verts: Array[Vector3] = [utri["v0"], utri["v1"], utri["v2"]]
+
+			for e in range(3):
+				var nb_ti: int = u_nbs[e]
+				if nb_ti < 0 or tri_vis[nb_ti] == 0:
+					continue
+				if tri_mixed[nb_ti] == 0:
+					if tri_visited[nb_ti] == 0 and _color_matches(tri_solid[nb_ti], seed_color, tol_sq):
+						tri_visited[nb_ti] = 1
+						tri_queue.append(nb_ti)
+				else:
+					var mid := (u_verts[e] + u_verts[(e + 1) % 3]) * 0.5
+					var nb_tri := tris[nb_ti]
+					var nb_bary := _barycentric_3d(mid, nb_tri["v0"], nb_tri["v1"], nb_tri["v2"])
+					var cb := Vector3(maxf(nb_bary.x, 0.0), maxf(nb_bary.y, 0.0), maxf(nb_bary.z, 0.0))
+					var bsum := maxf(cb.x + cb.y + cb.z, 1e-6)
+					cb = (cb / bsum).lerp(Vector3(0.333333, 0.333333, 0.333333), 0.05)
+					var nb_uv: Vector2 = nb_tri["uv0"] * cb.x + nb_tri["uv1"] * cb.y + nb_tri["uv2"] * cb.z
+					var nb_px := clampi(int(nb_uv.x * float(TEX_SIZE)), 0, TEX_SIZE - 1)
+					var nb_py := clampi(int(nb_uv.y * float(TEX_SIZE)), 0, TEX_SIZE - 1)
+					var nb_idx := nb_py * TEX_SIZE + nb_px
+					if visited[nb_idx] == 0:
+						visited[nb_idx] = 1
+						queue_tri.append(nb_ti)
+						queue_px.append(nb_px)
+						queue_py.append(nb_py)
+
+		# 2. Pixel-level flood for mixed (painted) triangles
+		while px_head < queue_tri.size():
+			var ti: int = queue_tri[px_head]
+			var px: int = queue_px[px_head]
+			var py: int = queue_py[px_head]
+			px_head += 1
+
+			if tri_vis[ti] == 0:
+				continue
+
+			var existing := img.get_pixel(px, py)
+			if not _color_matches(existing, seed_color, tol_sq):
+				continue
+
+			filled_pixels.append(Vector2i(px, py))
+
+			var cache = tri_uv_cache[ti]
+			if cache == null:
+				var t_dict := tris[ti]
+				var uv0_c: Vector2 = t_dict["uv0"]
+				var uv1_c: Vector2 = t_dict["uv1"]
+				var uv2_c: Vector2 = t_dict["uv2"]
+				var d0_c := uv1_c - uv0_c
+				var d1_c := uv2_c - uv0_c
+				var denom := d0_c.x * d1_c.y - d1_c.x * d0_c.y
+				cache = {
+					"uv0": uv0_c, "d0": d0_c, "d1": d1_c,
+					"inv_denom": (1.0 / denom) if absf(denom) >= 1e-9 else 0.0,
+					"v0": t_dict["v0"], "v1": t_dict["v1"], "v2": t_dict["v2"]
+				}
+				tri_uv_cache[ti] = cache
+
+			var inv_denom: float = cache["inv_denom"]
+			if inv_denom == 0.0:
+				continue
+
+			var uv0: Vector2 = cache["uv0"]
+			var d0: Vector2 = cache["d0"]
+			var d1: Vector2 = cache["d1"]
+
+			for dir in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var npx: int = px + dir.x
+				var npy: int = py + dir.y
+				if npx < 0 or npx >= TEX_SIZE or npy < 0 or npy >= TEX_SIZE:
+					continue
+				var n_idx := npy * TEX_SIZE + npx
+				if visited[n_idx] != 0:
+					continue
+				var d2 := Vector2((float(npx) + 0.5) * inv_tex, (float(npy) + 0.5) * inv_tex) - uv0
+				var nw1 := (d2.x * d1.y - d1.x * d2.y) * inv_denom
+				var nw2 := (d0.x * d2.y - d2.x * d0.y) * inv_denom
+				var nw0 := 1.0 - nw1 - nw2
+				if nw0 >= -0.02 and nw1 >= -0.02 and nw2 >= -0.02:
+					visited[n_idx] = 1
+					queue_tri.append(ti)
+					queue_px.append(npx)
+					queue_py.append(npy)
+
+			var cd2 := Vector2((float(px) + 0.5) * inv_tex, (float(py) + 0.5) * inv_tex) - uv0
+			var cw1 := (cd2.x * d1.y - d1.x * cd2.y) * inv_denom
+			var cw2 := (d0.x * cd2.y - cd2.x * d0.y) * inv_denom
+			var cw0 := 1.0 - cw1 - cw2
+			var hop_tol := 0.14
+
+			var nbs := edge_neighbors[ti]
+			var near_edges := [cw2 <= hop_tol, cw0 <= hop_tol, cw1 <= hop_tol]
+			var p3d := Vector3.ZERO
+			var computed_p3d := false
+
+			for e in range(3):
+				if not near_edges[e]:
+					continue
+				var nb_ti: int = nbs[e]
+				if nb_ti < 0 or tri_vis[nb_ti] == 0:
+					continue
+				if tri_mixed[nb_ti] == 0:
+					if tri_visited[nb_ti] == 0 and _color_matches(tri_solid[nb_ti], seed_color, tol_sq):
+						tri_visited[nb_ti] = 1
+						tri_queue.append(nb_ti)
+					continue
+
+				if not computed_p3d:
+					var w0 := maxf(cw0, 0.0)
+					var w1 := maxf(cw1, 0.0)
+					var w2 := maxf(cw2, 0.0)
+					var wsum := maxf(w0 + w1 + w2, 1e-6)
+					p3d = ((cache["v0"] as Vector3) * w0 + (cache["v1"] as Vector3) * w1 + (cache["v2"] as Vector3) * w2) / wsum
+					computed_p3d = true
+
+				var nb_tri := tris[nb_ti]
+				var nb_bary := _barycentric_3d(p3d, nb_tri["v0"], nb_tri["v1"], nb_tri["v2"])
+				var clamped_bary := Vector3(maxf(nb_bary.x, 0.0), maxf(nb_bary.y, 0.0), maxf(nb_bary.z, 0.0))
+				var bsum := maxf(clamped_bary.x + clamped_bary.y + clamped_bary.z, 1e-6)
+				clamped_bary = (clamped_bary / bsum).lerp(Vector3(0.333333, 0.333333, 0.333333), 0.05)
+
+				var nb_uv: Vector2 = nb_tri["uv0"] * clamped_bary.x + nb_tri["uv1"] * clamped_bary.y + nb_tri["uv2"] * clamped_bary.z
+				var nb_px := clampi(int(nb_uv.x * float(TEX_SIZE)), 0, TEX_SIZE - 1)
+				var nb_py := clampi(int(nb_uv.y * float(TEX_SIZE)), 0, TEX_SIZE - 1)
+				var nb_idx := nb_py * TEX_SIZE + nb_px
+				if visited[nb_idx] == 0:
+					visited[nb_idx] = 1
+					queue_tri.append(nb_ti)
+					queue_px.append(nb_px)
+					queue_py.append(nb_py)
+
+	if uniform_tris.is_empty() and filled_pixels.is_empty():
+		return false
+
+	# Fill uniform triangles in tight scanlines
+	for uti in uniform_tris:
+		_fill_triangle(img, tris[uti], target_rgb, fill_alpha)
+		if fill_alpha >= 0.99:
+			tri_solid[uti] = target_rgb
+		else:
+			tri_mixed[uti] = 1
+
+	# Paint mixed-triangle pixels + 1-pixel gutter
+	for pt in filled_pixels:
+		var existing := img.get_pixel(pt.x, pt.y)
+		var new_col := target_rgb if fill_alpha >= 0.99 else existing.lerp(target_rgb, fill_alpha)
+		img.set_pixel(pt.x, pt.y, new_col)
+		for gy in range(maxi(pt.y - 1, 0), mini(pt.y + 2, TEX_SIZE)):
+			for gx in range(maxi(pt.x - 1, 0), mini(pt.x + 2, TEX_SIZE)):
+				var g_idx := gy * TEX_SIZE + gx
+				if visited[g_idx] == 0:
+					var g_col := img.get_pixel(gx, gy)
+					if _color_matches(g_col, seed_color, tol_sq):
+						img.set_pixel(gx, gy, new_col)
+
+	return true
 
 
 func _find_closest_triangle(target: Dictionary, pos: Vector3) -> int:
