@@ -35,7 +35,15 @@ const PALETTE_COLORS: Array[Color] = [
 @onready var projects_btn: Button = $UI/TopBar/TopScroll/HBox/ProjectsBtn
 @onready var parts_btn: Button = $UI/TopBar/TopScroll/HBox/PartsBtn
 @onready var export_btn: Button = $UI/TopBar/TopScroll/HBox/ExportBtn
+@onready var focus_btn: Button = $UI/TopBar/TopScroll/HBox/FocusBtn
 @onready var status_label: Label = $UI/TopBar/TopScroll/HBox/StatusLabel
+@onready var show_ui_btn: Button = $UI/ShowUIBtn
+
+@onready var top_bar: PanelContainer = $UI/TopBar
+@onready var bottom_bar: PanelContainer = $UI/BottomBar
+@onready var brush_sidebar: PanelContainer = $UI/BrushSidebar
+@onready var gizmo_panel: PanelContainer = $UI/GizmoPanel
+@onready var zoom_controls: VBoxContainer = $UI/ZoomControls
 
 @onready var zoom_in_btn: Button = $UI/ZoomControls/ZoomInBtn
 @onready var zoom_out_btn: Button = $UI/ZoomControls/ZoomOutBtn
@@ -49,20 +57,21 @@ const PALETTE_COLORS: Array[Color] = [
 @onready var mirror_y_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/MirrorYBtn
 @onready var mirror_z_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/MirrorZBtn
 
-@onready var radius_slider: HSlider = $UI/BottomBar/VBox/BrushRow/RadiusSlider
-@onready var radius_value_label: Label = $UI/BottomBar/VBox/BrushRow/RadiusValueLabel
-@onready var opacity_slider: HSlider = $UI/BottomBar/VBox/BrushDetailRow/OpacitySlider
-@onready var opacity_value_label: Label = $UI/BottomBar/VBox/BrushDetailRow/OpacityValueLabel
-@onready var hardness_slider: HSlider = $UI/BottomBar/VBox/BrushDetailRow/HardnessSlider
-@onready var hardness_value_label: Label = $UI/BottomBar/VBox/BrushDetailRow/HardnessValueLabel
+@onready var radius_slider: VSlider = $UI/BrushSidebar/VBox/SlidersHBox/SizeCol/RadiusSlider
+@onready var radius_value_label: Label = $UI/BrushSidebar/VBox/SlidersHBox/SizeCol/RadiusValueLabel
+@onready var opacity_slider: VSlider = $UI/BrushSidebar/VBox/SlidersHBox/OpacityCol/OpacitySlider
+@onready var opacity_value_label: Label = $UI/BrushSidebar/VBox/SlidersHBox/OpacityCol/OpacityValueLabel
+@onready var hardness_slider: HSlider = $UI/BrushSidebar/VBox/HardnessRow/HardnessSlider
+@onready var hardness_value_label: Label = $UI/BrushSidebar/VBox/HardnessRow/HardnessHeader/HardnessValueLabel
 @onready var color_hbox: HBoxContainer = $UI/BottomBar/VBox/ColorScroll/ColorHBox
 @onready var custom_color_btn: ColorPickerButton = $UI/BottomBar/VBox/ColorScroll/ColorHBox/CustomColorBtn
 
-@onready var projects_modal: PanelContainer = $UI/ProjectsModal
-@onready var close_projects_btn: Button = $UI/ProjectsModal/VBox/Header/CloseProjectsBtn
-@onready var project_name_input: LineEdit = $UI/ProjectsModal/VBox/SaveRow/ProjectNameInput
-@onready var save_project_btn: Button = $UI/ProjectsModal/VBox/SaveRow/SaveProjectBtn
-@onready var project_list: VBoxContainer = $UI/ProjectsModal/VBox/ProjectScroll/ProjectList
+@onready var projects_home: PanelContainer = $UI/ProjectsHome
+@onready var home_import_btn: Button = $UI/ProjectsHome/Margin/VBox/Header/HomeImportBtn
+@onready var home_sphere_btn: Button = $UI/ProjectsHome/Margin/VBox/Header/HomeSphereBtn
+@onready var home_cube_btn: Button = $UI/ProjectsHome/Margin/VBox/Header/HomeCubeBtn
+@onready var home_torus_btn: Button = $UI/ProjectsHome/Margin/VBox/Header/HomeTorusBtn
+@onready var projects_grid: GridContainer = $UI/ProjectsHome/Margin/VBox/HomeScroll/ProjectsGrid
 
 @onready var inspector_panel: PanelContainer = $UI/InspectorPanel
 @onready var show_all_btn: Button = $UI/InspectorPanel/VBox/Header/ShowAllBtn
@@ -70,6 +79,10 @@ const PALETTE_COLORS: Array[Color] = [
 @onready var parts_list: VBoxContainer = $UI/InspectorPanel/VBox/PartsScroll/PartsList
 
 var _current_model: Node3D = null
+var _active_project_id: String = ""
+var _active_project_name: String = ""
+var _project_dirty: bool = false
+var _auto_save_timer: Timer
 var _tool_mode: ToolMode = ToolMode.PAINT
 var _active_tool: ActiveTool = ActiveTool.BRUSH
 var _sample_kinds := ["sphere", "cube", "torus"]
@@ -104,11 +117,30 @@ func _ready() -> void:
 	projects_btn.pressed.connect(_on_projects_pressed)
 	parts_btn.toggled.connect(func(on: bool): inspector_panel.visible = on)
 	export_btn.pressed.connect(_on_export_pressed)
-	paint_canvas.history_changed.connect(_update_history_buttons)
+	focus_btn.toggled.connect(_on_focus_toggled)
+	show_ui_btn.pressed.connect(func(): focus_btn.button_pressed = false)
+	paint_canvas.history_changed.connect(_on_history_changed)
 	paint_canvas.parts_changed.connect(_refresh_parts_inspector)
+	get_viewport().size_changed.connect(_update_responsive_layout)
+
+	_auto_save_timer = Timer.new()
+	_auto_save_timer.wait_time = 2.5
+	_auto_save_timer.one_shot = true
+	_auto_save_timer.timeout.connect(_on_auto_save_timeout)
+	add_child(_auto_save_timer)
+
+	# Wire ProjectsHome buttons
+	home_import_btn.pressed.connect(_on_import_pressed)
+	home_import_btn.modulate = Color(0.75, 0.88, 1.0)
+	home_sphere_btn.pressed.connect(func(): _create_new_sample_project("sphere"))
+	home_cube_btn.pressed.connect(func(): _create_new_sample_project("cube"))
+	home_torus_btn.pressed.connect(func(): _create_new_sample_project("torus"))
 
 	show_all_btn.pressed.connect(func(): paint_canvas.show_all_parts())
 	close_parts_btn.pressed.connect(func(): parts_btn.button_pressed = false)
+
+	_apply_procreate_theme()
+	_update_responsive_layout()
 
 	# Wire zoom buttons
 	zoom_in_btn.pressed.connect(func(): orbit_camera.zoom_by(0.82))
@@ -129,10 +161,6 @@ func _ready() -> void:
 	hardness_slider.value_changed.connect(_on_hardness_changed)
 	clear_btn.pressed.connect(func(): paint_canvas.clear_paint())
 	custom_color_btn.color_changed.connect(_on_custom_color_changed)
-
-	# Wire projects modal
-	close_projects_btn.pressed.connect(func(): projects_modal.visible = false)
-	save_project_btn.pressed.connect(_on_save_project_pressed)
 
 	# Configure FileDialogs
 	file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
@@ -161,8 +189,8 @@ func _ready() -> void:
 	_update_mode_button()
 	_update_history_buttons()
 
-	# Load initial sample model so user can paint right away
-	_load_sample_model(_sample_kinds[_sample_idx])
+	# Start on the dedicated Projects Home Page
+	_show_projects_home()
 
 
 func _build_color_swatches() -> void:
@@ -238,6 +266,90 @@ func _on_hardness_changed(val: float) -> void:
 	hardness_value_label.text = "%d%%" % int(round(val * 100.0))
 
 
+func _on_focus_toggled(hide_ui: bool) -> void:
+	top_bar.visible = not hide_ui
+	bottom_bar.visible = not hide_ui
+	brush_sidebar.visible = not hide_ui
+	gizmo_panel.visible = not hide_ui
+	zoom_controls.visible = not hide_ui
+	if hide_ui:
+		inspector_panel.visible = false
+	else:
+		inspector_panel.visible = parts_btn.button_pressed
+	show_ui_btn.visible = hide_ui
+
+
+func _update_responsive_layout() -> void:
+	var vp_size := get_viewport().get_visible_rect().size
+	var is_compact := vp_size.x < 720.0
+
+	var gizmo_size := 108.0 if is_compact else 132.0
+	view_gizmo.custom_minimum_size = Vector2(gizmo_size, gizmo_size)
+	gizmo_panel.offset_left = -(gizmo_size + 16.0)
+	gizmo_panel.offset_right = -12.0
+	gizmo_panel.offset_top = 76.0
+	gizmo_panel.offset_bottom = 76.0 + gizmo_size + 4.0
+
+	zoom_controls.offset_top = gizmo_panel.offset_bottom + 10.0
+	zoom_controls.offset_bottom = zoom_controls.offset_top + 98.0
+
+	if is_compact:
+		inspector_panel.offset_left = 88.0
+		inspector_panel.offset_right = minf(260.0, vp_size.x - 16.0)
+	else:
+		inspector_panel.offset_left = 92.0
+		inspector_panel.offset_right = 310.0
+
+	if projects_grid:
+		if vp_size.x < 680.0:
+			projects_grid.columns = 2
+		elif vp_size.x < 1080.0:
+			projects_grid.columns = 3
+		else:
+			projects_grid.columns = 4
+
+
+func _apply_procreate_theme() -> void:
+	var ui_root := $UI
+	var normal_sb := StyleBoxFlat.new()
+	normal_sb.bg_color = Color(0.15, 0.17, 0.22, 0.92)
+	normal_sb.corner_radius_top_left = 10
+	normal_sb.corner_radius_top_right = 10
+	normal_sb.corner_radius_bottom_left = 10
+	normal_sb.corner_radius_bottom_right = 10
+	normal_sb.content_margin_left = 8.0
+	normal_sb.content_margin_right = 8.0
+	normal_sb.content_margin_top = 4.0
+	normal_sb.content_margin_bottom = 4.0
+
+	var hover_sb := normal_sb.duplicate()
+	hover_sb.bg_color = Color(0.22, 0.25, 0.32, 0.96)
+
+	var pressed_sb := normal_sb.duplicate()
+	pressed_sb.bg_color = Color(0.24, 0.55, 0.98, 1.0)
+
+	var disabled_sb := normal_sb.duplicate()
+	disabled_sb.bg_color = Color(0.11, 0.12, 0.16, 0.55)
+
+	var theme := Theme.new()
+	theme.set_stylebox("normal", "Button", normal_sb)
+	theme.set_stylebox("hover", "Button", hover_sb)
+	theme.set_stylebox("pressed", "Button", pressed_sb)
+	theme.set_stylebox("focus", "Button", hover_sb)
+	theme.set_stylebox("disabled", "Button", disabled_sb)
+	theme.set_color("font_color", "Button", Color(0.94, 0.95, 0.98))
+	theme.set_color("font_pressed_color", "Button", Color.WHITE)
+	theme.set_color("font_disabled_color", "Button", Color(0.5, 0.52, 0.58))
+
+	var home_sb := StyleBoxFlat.new()
+	home_sb.bg_color = Color(0.055, 0.062, 0.085, 1.0)
+	projects_home.add_theme_stylebox_override("panel", home_sb)
+
+	for child in ui_root.get_children():
+		if child is Control and not (child is FileDialog):
+			(child as Control).theme = theme
+
+
 func _set_active_tool(tool: ActiveTool) -> void:
 	_active_tool = tool
 	brush_btn.set_pressed_no_signal(tool == ActiveTool.BRUSH)
@@ -250,43 +362,159 @@ func _set_active_tool(tool: ActiveTool) -> void:
 
 
 func _on_projects_pressed() -> void:
-	_refresh_project_list()
-	projects_modal.visible = true
+	_auto_save_timer.stop()
+	paint_canvas.show_all_parts()
+	if _project_dirty and _current_model != null:
+		_perform_auto_save()
+	_show_projects_home()
 
 
-func _refresh_project_list() -> void:
-	for child in project_list.get_children():
+func _fade_in_control(ctrl: Control, duration: float = 0.18) -> void:
+	ctrl.modulate.a = 0.0
+	ctrl.visible = true
+	var tw := create_tween()
+	tw.set_trans(Tween.TRANS_CUBIC)
+	tw.set_ease(Tween.EASE_OUT)
+	tw.tween_property(ctrl, "modulate:a", 1.0, duration)
+
+
+func _show_projects_home() -> void:
+	top_bar.visible = false
+	bottom_bar.visible = false
+	brush_sidebar.visible = false
+	gizmo_panel.visible = false
+	zoom_controls.visible = false
+	inspector_panel.visible = false
+	show_ui_btn.visible = false
+	_refresh_project_grid()
+	_fade_in_control(projects_home, 0.2)
+
+
+func _show_editor_ui() -> void:
+	projects_home.visible = false
+	focus_btn.set_pressed_no_signal(false)
+	_fade_in_control(top_bar, 0.18)
+	_fade_in_control(bottom_bar, 0.18)
+	_fade_in_control(brush_sidebar, 0.18)
+	_fade_in_control(gizmo_panel, 0.18)
+	zoom_controls.visible = true
+	inspector_panel.visible = parts_btn.button_pressed
+	show_ui_btn.visible = false
+
+
+func _refresh_project_grid() -> void:
+	for child in projects_grid.get_children():
 		child.queue_free()
-	var names := ProjectStorage.list_projects()
-	if names.is_empty():
-		var empty_lbl := Label.new()
-		empty_lbl.text = "No saved projects yet."
-		project_list.add_child(empty_lbl)
-		return
-	for p_name in names:
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		var lbl := Label.new()
-		lbl.text = p_name
-		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(lbl)
 
-		var load_b := Button.new()
-		load_b.text = "Load"
-		load_b.custom_minimum_size = Vector2(72, 36)
-		var name_copy := p_name
-		load_b.pressed.connect(func(): _on_load_project(name_copy))
-		row.add_child(load_b)
+	var projects := ProjectStorage.list_projects()
+	if projects.is_empty():
+		var empty_lbl := Label.new()
+		empty_lbl.text = "No projects yet. Tap + Sphere, + Cube, + Torus, or + Import 3D above!"
+		projects_grid.add_child(empty_lbl)
+		return
+
+	var card_sb := StyleBoxFlat.new()
+	card_sb.bg_color = Color(0.11, 0.125, 0.165, 1.0)
+	card_sb.border_width_left = 1
+	card_sb.border_width_top = 1
+	card_sb.border_width_right = 1
+	card_sb.border_width_bottom = 1
+	card_sb.border_color = Color(1, 1, 1, 0.12)
+	card_sb.corner_radius_top_left = 14
+	card_sb.corner_radius_top_right = 14
+	card_sb.corner_radius_bottom_left = 14
+	card_sb.corner_radius_bottom_right = 14
+	card_sb.content_margin_left = 10.0
+	card_sb.content_margin_right = 10.0
+	card_sb.content_margin_top = 10.0
+	card_sb.content_margin_bottom = 10.0
+
+	var thumb_bg_sb := StyleBoxFlat.new()
+	thumb_bg_sb.bg_color = Color(0.06, 0.07, 0.095, 1.0)
+	thumb_bg_sb.corner_radius_top_left = 10
+	thumb_bg_sb.corner_radius_top_right = 10
+	thumb_bg_sb.corner_radius_bottom_left = 10
+	thumb_bg_sb.corner_radius_bottom_right = 10
+
+	var accent_sb := StyleBoxFlat.new()
+	accent_sb.bg_color = Color(0.24, 0.55, 0.98, 1.0)
+	accent_sb.corner_radius_top_left = 10
+	accent_sb.corner_radius_top_right = 10
+	accent_sb.corner_radius_bottom_left = 10
+	accent_sb.corner_radius_bottom_right = 10
+
+	var now_sec := int(Time.get_unix_time_from_system())
+
+	for proj in projects:
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.custom_minimum_size = Vector2(180, 236)
+		card.add_theme_stylebox_override("panel", card_sb)
+
+		var vbox := VBoxContainer.new()
+		vbox.add_theme_constant_override("separation", 8)
+		card.add_child(vbox)
+
+		var thumb_frame := PanelContainer.new()
+		thumb_frame.custom_minimum_size = Vector2(0, 130)
+		thumb_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		thumb_frame.add_theme_stylebox_override("panel", thumb_bg_sb)
+		vbox.add_child(thumb_frame)
+
+		var thumb_rect := TextureRect.new()
+		thumb_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		thumb_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		if proj["thumb"] != null:
+			thumb_rect.texture = proj["thumb"]
+		thumb_frame.add_child(thumb_rect)
+
+		var name_lbl := Label.new()
+		name_lbl.text = str(proj["name"])
+		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		vbox.add_child(name_lbl)
+
+		var time_lbl := Label.new()
+		time_lbl.text = _format_time_ago(now_sec, int(proj["updated_at"]))
+		time_lbl.add_theme_font_size_override("font_size", 11)
+		time_lbl.modulate = Color(0.62, 0.66, 0.74)
+		vbox.add_child(time_lbl)
+
+		var btn_row := HBoxContainer.new()
+		btn_row.add_theme_constant_override("separation", 6)
+		vbox.add_child(btn_row)
+
+		var p_id: String = proj["id"]
+		var open_b := Button.new()
+		open_b.text = "Open"
+		open_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		open_b.custom_minimum_size = Vector2(0, 34)
+		open_b.add_theme_stylebox_override("normal", accent_sb)
+		open_b.pressed.connect(func(): _on_load_project(p_id))
+		btn_row.add_child(open_b)
 
 		var del_b := Button.new()
 		del_b.text = "Del"
-		del_b.custom_minimum_size = Vector2(56, 36)
+		del_b.custom_minimum_size = Vector2(50, 34)
 		del_b.pressed.connect(func():
-			ProjectStorage.delete_project(name_copy)
-			_refresh_project_list()
+			ProjectStorage.delete_project(p_id)
+			_refresh_project_grid()
 		)
-		row.add_child(del_b)
-		project_list.add_child(row)
+		btn_row.add_child(del_b)
+
+		projects_grid.add_child(card)
+
+
+static func _format_time_ago(now_sec: int, then_sec: int) -> String:
+	if then_sec <= 0:
+		return "Saved locally"
+	var diff := maxi(now_sec - then_sec, 0)
+	if diff < 60:
+		return "Just now"
+	if diff < 3600:
+		return "%dm ago" % (diff / 60)
+	if diff < 86400:
+		return "%dh ago" % (diff / 3600)
+	return "%dd ago" % (diff / 86400)
 
 
 func _refresh_parts_inspector() -> void:
@@ -324,34 +552,79 @@ func _refresh_parts_inspector() -> void:
 		parts_list.add_child(row)
 
 
-func _on_save_project_pressed() -> void:
-	if _current_model == null:
-		return
-	paint_canvas.show_all_parts()
-	var p_name := project_name_input.text.strip_edges()
-	if p_name.is_empty():
-		p_name = "Brush3D_%d" % Time.get_unix_time_from_system()
-	status_label.text = "Saving project..."
-	var res := ProjectStorage.save_project(p_name, _current_model, paint_canvas.get_base_images())
-	if not res["ok"]:
-		status_label.text = res["error"]
-		return
-	project_name_input.text = ""
-	status_label.text = "Saved: %s" % res["name"]
-	_refresh_project_list()
+func _on_history_changed() -> void:
+	_update_history_buttons()
+	if _current_model != null and not projects_home.visible and not _active_project_id.is_empty():
+		_project_dirty = true
+		status_label.text = "%s • Editing..." % _active_project_name
+		_auto_save_timer.start()
 
 
-func _on_load_project(p_name: String) -> void:
-	status_label.text = "Loading %s..." % p_name
-	var res := ProjectStorage.load_project(p_name)
-	if not res["ok"]:
-		status_label.text = res["error"]
+func _on_auto_save_timeout() -> void:
+	if _is_painting or _mouse_left_down:
+		_auto_save_timer.start()
 		return
-	projects_modal.visible = false
-	_set_active_model(res["node"], "Project: %s" % p_name)
+	_perform_auto_save()
+
+
+func _perform_auto_save() -> void:
+	if _current_model == null or _active_project_id.is_empty():
+		return
+	var thumb := _capture_thumbnail()
+	var res := ProjectStorage.save_project(_active_project_id, _active_project_name, _current_model, paint_canvas.get_base_images(), thumb)
+	if res["ok"]:
+		_project_dirty = false
+		status_label.text = "%s • Saved" % _active_project_name
+	else:
+		status_label.text = "Auto-save error"
+
+
+func _capture_thumbnail() -> Image:
+	if get_viewport() == null or get_viewport().get_texture() == null:
+		return null
+	var img := get_viewport().get_texture().get_image()
+	if img == null or img.is_empty():
+		return null
+	# Crop the center 3D model area so UI bars are excluded from the thumbnail
+	var w := img.get_width()
+	var h := img.get_height()
+	var crop_x := int(w * 0.22)
+	var crop_y := int(h * 0.16)
+	var crop_w := maxi(int(w * 0.56), 64)
+	var crop_h := maxi(int(h * 0.62), 64)
+	var cropped := img.get_region(Rect2i(crop_x, crop_y, mini(crop_w, w - crop_x), mini(crop_h, h - crop_y)))
+	cropped.resize(256, 192, Image.INTERPOLATE_BILINEAR)
+	return cropped
+
+
+func _notification(what: int) -> void:
+	if what in [NOTIFICATION_WM_CLOSE_REQUEST, NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		if _project_dirty and _current_model != null and not _active_project_id.is_empty():
+			_perform_auto_save()
+
+
+func _on_load_project(project_id: String) -> void:
+	var res := ProjectStorage.load_project(project_id)
+	if not res["ok"]:
+		return
+	_active_project_id = res["id"]
+	_active_project_name = res["name"]
+	_project_dirty = false
+	_show_editor_ui()
+	_set_active_model(res["node"], "%s • Saved" % _active_project_name)
 	var base_imgs: Array[Image] = res["base_images"]
 	if not base_imgs.is_empty():
 		paint_canvas.set_base_images(base_imgs)
+
+
+func _create_new_sample_project(kind: String) -> void:
+	_active_project_id = ProjectStorage.generate_id(kind)
+	_active_project_name = kind.capitalize()
+	_project_dirty = true
+	_show_editor_ui()
+	var model := ModelImporter.create_sample_model(kind)
+	_set_active_model(model, _active_project_name)
+	_auto_save_timer.start()
 
 
 func _update_history_buttons() -> void:
@@ -433,8 +706,12 @@ func _on_sample_pressed() -> void:
 
 
 func _load_sample_model(kind: String) -> void:
+	_active_project_id = ProjectStorage.generate_id(kind)
+	_active_project_name = kind.capitalize()
+	_project_dirty = true
 	var model := ModelImporter.create_sample_model(kind)
-	_set_active_model(model, "Sample: %s" % kind.capitalize())
+	_set_active_model(model, _active_project_name)
+	_auto_save_timer.start()
 
 
 func _on_file_selected(path: String) -> void:
@@ -443,7 +720,12 @@ func _on_file_selected(path: String) -> void:
 	if not res["ok"]:
 		status_label.text = res["error"]
 		return
-	_set_active_model(res["node"], path.get_file())
+	_active_project_id = ProjectStorage.generate_id(path.get_file().get_basename())
+	_active_project_name = path.get_file().get_basename()
+	_project_dirty = true
+	_show_editor_ui()
+	_set_active_model(res["node"], _active_project_name)
+	_auto_save_timer.start()
 
 
 func _set_active_model(model: Node3D, display_name: String) -> void:
@@ -475,6 +757,8 @@ func _handle_tool_press(screen_pos: Vector2) -> bool:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if projects_home.visible:
+		return
 	if event is InputEventKey:
 		var key_ev := event as InputEventKey
 		if key_ev.pressed and not key_ev.echo and key_ev.ctrl_pressed:

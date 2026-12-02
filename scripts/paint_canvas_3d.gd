@@ -29,6 +29,9 @@ var _colliders: Dictionary = {} # collider_id -> target_index
 var _has_last_hit := false
 var _last_hit_pos := Vector3.ZERO
 var _last_hit_normal := Vector3.UP
+var _prev_mid_pos := Vector3.ZERO
+var _has_mid := false
+var _smooth_screen_pos := Vector2.ZERO
 var _cursor_mesh: MeshInstance3D
 var _visit_stamp := 0
 var _visited_tris := PackedInt32Array()
@@ -418,6 +421,7 @@ func update_cursor(camera: Camera3D, screen_pos: Vector2, show_cursor: bool) -> 
 
 func end_stroke() -> void:
 	_has_last_hit = false
+	_has_mid = false
 	if not _stroke_modified_targets.is_empty():
 		var undo_entry: Array = []
 		for idx_val in _stroke_modified_targets.keys():
@@ -440,9 +444,17 @@ func _ensure_before_snapshot(target_idx: int) -> void:
 
 
 func paint_at_screen_pos(camera: Camera3D, screen_pos: Vector2, is_continuation: bool) -> bool:
-	var hit := raycast_model(camera, screen_pos)
+	var sample_pos := screen_pos
+	if is_continuation and _has_last_hit:
+		_smooth_screen_pos = _smooth_screen_pos.lerp(screen_pos, 0.68)
+		sample_pos = _smooth_screen_pos
+	else:
+		_smooth_screen_pos = screen_pos
+
+	var hit := raycast_model(camera, sample_pos)
 	if hit.is_empty():
 		_has_last_hit = false
+		_has_mid = false
 		if _cursor_mesh:
 			_cursor_mesh.visible = false
 		return false
@@ -460,16 +472,26 @@ func paint_at_screen_pos(camera: Camera3D, screen_pos: Vector2, is_continuation:
 	if not is_continuation or not _has_last_hit:
 		stroke_started.emit()
 		_dab_symmetrical(hit_pos, hit_normal)
+		_prev_mid_pos = hit_pos
+		_has_mid = true
 	else:
-		var dist := _last_hit_pos.distance_to(hit_pos)
-		var step := maxf(brush_radius * 0.45, 0.02)
-		if dist > step:
-			var steps := mini(int(ceil(dist / step)), 8)
+		var mid := (_last_hit_pos + hit_pos) * 0.5
+		var start_p := _prev_mid_pos if _has_mid else _last_hit_pos
+		var curve_len := start_p.distance_to(_last_hit_pos) + _last_hit_pos.distance_to(mid)
+		var step := maxf(brush_radius * 0.36, 0.016)
+		if curve_len > step:
+			var steps := mini(int(ceil(curve_len / step)), 10)
 			for s in range(1, steps + 1):
 				var t := float(s) / float(steps)
-				_dab_symmetrical(_last_hit_pos.lerp(hit_pos, t), _last_hit_normal.lerp(hit_normal, t).normalized())
+				var omt := 1.0 - t
+				# Quadratic Bezier: B(t) = (1-t)^2 * start + 2(1-t)t * ctrl + t^2 * end
+				var p_curve := start_p * (omt * omt) + _last_hit_pos * (2.0 * omt * t) + mid * (t * t)
+				var n_curve := _last_hit_normal.lerp(hit_normal, t).normalized()
+				_dab_symmetrical(p_curve, n_curve)
 		else:
-			_dab_symmetrical(hit_pos, hit_normal)
+			_dab_symmetrical(mid, hit_normal)
+		_prev_mid_pos = mid
+		_has_mid = true
 
 	# Batch GPU texture upload once per frame
 	for target in _targets:
