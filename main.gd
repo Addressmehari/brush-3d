@@ -106,6 +106,9 @@ var _gesture_max_move := 0.0
 var _prev_two_mid := Vector2.ZERO
 var _prev_two_dist := 0.0
 var _three_swipe_triggered := false
+var _had_multi_touch := false
+var _pending_tool_press := false
+var _pending_touch_pos := Vector2.ZERO
 var _long_press_timer: Timer
 var _long_press_pos := Vector2.ZERO
 var _confirm_dialog: ConfirmationDialog
@@ -1007,10 +1010,11 @@ func _handle_tool_press(screen_pos: Vector2) -> bool:
 
 
 func _on_long_press_timeout() -> void:
-	if _touches.size() != 1 or projects_home.visible or _tool_mode != ToolMode.PAINT:
+	if _touches.size() != 1 or projects_home.visible or _tool_mode != ToolMode.PAINT or _had_multi_touch:
 		return
 	var res := paint_canvas.pick_color_at_screen_pos(camera, _long_press_pos)
 	if res["ok"]:
+		_pending_tool_press = false
 		if _is_painting:
 			_is_painting = false
 			paint_canvas.end_stroke()
@@ -1051,28 +1055,27 @@ func _unhandled_input(event: InputEvent) -> void:
 				_gesture_start_ms = now_ms
 				_gesture_max_move = 0.0
 				_three_swipe_triggered = false
+				_had_multi_touch = false
 
 				if _tool_mode == ToolMode.PAINT:
-					var hit := _handle_tool_press(touch.position)
-					_is_painting = hit and (_active_tool == ActiveTool.BRUSH or _active_tool == ActiveTool.ERASER)
-					_is_orbiting_touch = not hit
-					if hit and _active_tool == ActiveTool.BRUSH:
+					# Defer painting until drag or clean 1-finger release so 2-finger pan/zoom never draws a dot
+					_pending_tool_press = true
+					_pending_touch_pos = touch.position
+					_is_painting = false
+					_is_orbiting_touch = false
+					if _active_tool == ActiveTool.BRUSH:
 						_long_press_pos = touch.position
 						_long_press_timer.start()
 				else:
+					_pending_tool_press = false
 					_is_painting = false
 					_is_orbiting_touch = true
 			elif _touches.size() >= 2:
+				_had_multi_touch = true
+				_pending_tool_press = false
 				_long_press_timer.stop()
-				# Reject accidental 1-dot dab if 2nd finger landed within 120ms of 1st finger
-				if _is_painting and (now_ms - _first_touch_ms) < 120:
-					_is_painting = false
-					paint_canvas.end_stroke()
-					if paint_canvas.can_undo():
-						paint_canvas.undo()
-				else:
-					_is_painting = false
-					paint_canvas.end_stroke()
+				_is_painting = false
+				paint_canvas.end_stroke()
 				_is_orbiting_touch = false
 				_gesture_start_ms = now_ms
 				_gesture_max_move = 0.0
@@ -1085,6 +1088,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_touches.erase(touch.index)
 			_long_press_timer.stop()
 			if _touches.is_empty():
+				if _pending_tool_press and not _had_multi_touch:
+					_pending_tool_press = false
+					_handle_tool_press(_pending_touch_pos)
 				_is_painting = false
 				_is_orbiting_touch = false
 				paint_canvas.end_stroke()
@@ -1104,6 +1110,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_gesture_max_fingers = 0
 				_gesture_max_move = 0.0
 				_three_swipe_triggered = false
+				_had_multi_touch = false
 		return
 
 	if event is InputEventScreenDrag:
@@ -1131,21 +1138,32 @@ func _unhandled_input(event: InputEvent) -> void:
 			var curr_dist := p0.distance_to(p1)
 
 			var delta_mid := curr_mid - _prev_two_mid
-			if delta_mid.length_squared() > 0.1:
-				orbit_camera.pan_by(delta_mid * 1.35)
-			if _prev_two_dist > 10.0 and curr_dist > 10.0:
-				orbit_camera.zoom_by(_prev_two_dist / curr_dist)
+			var mid_len := delta_mid.length()
+			if mid_len > 0.5 and mid_len < 120.0:
+				if mid_len > 40.0:
+					delta_mid = delta_mid * (40.0 / mid_len)
+				orbit_camera.pan_by(delta_mid, true)
+			if _prev_two_dist > 15.0 and curr_dist > 15.0 and absf(curr_dist - _prev_two_dist) > 1.2:
+				var smooth_ratio := clampf(lerpf(1.0, _prev_two_dist / curr_dist, 0.7), 0.90, 1.12)
+				orbit_camera.zoom_by(smooth_ratio)
 
 			_prev_two_mid = curr_mid
 			_prev_two_dist = curr_dist
-		elif _touches.size() == 1:
+		elif _touches.size() == 1 and not _had_multi_touch:
+			if _pending_tool_press and ((Time.get_ticks_msec() - _first_touch_ms) >= 130 or _gesture_max_move > 14.0):
+				_pending_tool_press = false
+				var hit := _handle_tool_press(_pending_touch_pos)
+				_is_painting = hit and (_active_tool == ActiveTool.BRUSH or _active_tool == ActiveTool.ERASER)
+				_is_orbiting_touch = not hit
 			if _is_painting:
 				paint_canvas.paint_at_screen_pos(camera, drag.position, true)
-			elif _is_orbiting_touch:
-				orbit_camera.orbit_by(drag.relative)
+			elif _is_orbiting_touch and (Time.get_ticks_msec() - _first_touch_ms) >= 130:
+				orbit_camera.orbit_by(drag.relative, true)
 		return
 
-	# Mouse input (Desktop)
+	# Mouse input (Desktop) — ignore touch-emulated mouse events on Android
+	if (event is InputEventMouseButton or event is InputEventMouseMotion) and event.device == InputEvent.DEVICE_ID_EMULATION:
+		return
 	if event is InputEventMouseButton:
 		match event.button_index:
 			MOUSE_BUTTON_LEFT:
