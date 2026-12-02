@@ -1,4 +1,4 @@
-[gd_scene load_steps=18 format=3 uid="uid://b3dbrushmain01"]
+[gd_scene load_steps=19 format=3 uid="uid://b3dbrushmain01"]
 
 [ext_resource type="Script" path="res://main.gd" id="1_main"]
 [ext_resource type="Script" path="res://scripts/orbit_camera.gd" id="2_orbit"]
@@ -14,6 +14,7 @@
 [ext_resource type="Texture2D" path="res://assets/icons/eyedropper.svg" id="12_pick"]
 [ext_resource type="Texture2D" path="res://assets/icons/undo.svg" id="13_undo"]
 [ext_resource type="Texture2D" path="res://assets/icons/redo.svg" id="14_redo"]
+[ext_resource type="PackedScene" path="res://scenes/projects_menu.tscn" id="15_menu"]
 
 [sub_resource type="Environment" id="Environment_1"]
 background_mode = 1
@@ -431,79 +432,7 @@ file_mode = 4
 access = 2
 use_native_dialog = true
 
-[node name="ProjectsHome" type="PanelContainer" parent="UI"]
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-
-[node name="Margin" type="MarginContainer" parent="UI/ProjectsHome"]
-layout_mode = 2
-theme_override_constants/margin_left = 16
-theme_override_constants/margin_top = 16
-theme_override_constants/margin_right = 16
-theme_override_constants/margin_bottom = 16
-
-[node name="VBox" type="VBoxContainer" parent="UI/ProjectsHome/Margin"]
-layout_mode = 2
-theme_override_constants/separation = 12
-
-[node name="Header" type="HBoxContainer" parent="UI/ProjectsHome/Margin/VBox"]
-layout_mode = 2
-theme_override_constants/separation = 8
-
-[node name="AppTitle" type="Label" parent="UI/ProjectsHome/Margin/VBox/Header"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 22
-text = "brush3D"
-
-[node name="CreateScroll" type="ScrollContainer" parent="UI/ProjectsHome/Margin/VBox"]
-custom_minimum_size = Vector2(0, 44)
-layout_mode = 2
-vertical_scroll_mode = 0
-
-[node name="CreateRow" type="HBoxContainer" parent="UI/ProjectsHome/Margin/VBox/CreateScroll"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/separation = 8
-
-[node name="HomeImportBtn" type="Button" parent="UI/ProjectsHome/Margin/VBox/CreateScroll/CreateRow"]
-custom_minimum_size = Vector2(98, 40)
-layout_mode = 2
-text = "+ Import"
-
-[node name="HomeSphereBtn" type="Button" parent="UI/ProjectsHome/Margin/VBox/CreateScroll/CreateRow"]
-custom_minimum_size = Vector2(86, 40)
-layout_mode = 2
-text = "+ Sphere"
-
-[node name="HomeCubeBtn" type="Button" parent="UI/ProjectsHome/Margin/VBox/CreateScroll/CreateRow"]
-custom_minimum_size = Vector2(78, 40)
-layout_mode = 2
-text = "+ Cube"
-
-[node name="HomeTorusBtn" type="Button" parent="UI/ProjectsHome/Margin/VBox/CreateScroll/CreateRow"]
-custom_minimum_size = Vector2(82, 40)
-layout_mode = 2
-text = "+ Torus"
-
-[node name="SubTitle" type="Label" parent="UI/ProjectsHome/Margin/VBox"]
-modulate = Color(0.7, 0.74, 0.82, 1)
-layout_mode = 2
-text = "Tap any project to continue painting — all changes auto-save."
-
-[node name="HomeScroll" type="ScrollContainer" parent="UI/ProjectsHome/Margin/VBox"]
-layout_mode = 2
-size_flags_vertical = 3
-
-[node name="ProjectsGrid" type="GridContainer" parent="UI/ProjectsHome/Margin/VBox/HomeScroll"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/h_separation = 12
-theme_override_constants/v_separation = 12
-columns = 2
+[node name="ProjectsHome" parent="UI" instance=ExtResource("15_menu")]
 
 [node name="ResolutionModal" type="PanelContainer" parent="UI"]
 visible = false
@@ -561,3 +490,131 @@ text = "1024 x 1024  (High Detail)"
 custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
 text = "Cancel"
+
+[node name="SettingsModal" type="PanelContainer" parent="UI"]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -165.0
+offset_top = -125.0
+offset_right = 165.0
+offset_bottom = 125.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="VBox" type="VBoxContainer" parent="UI/SettingsModal"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="UI/SettingsModal/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "Canvas Settings"
+horizontal_alignment = 1
+
+[node name="PixelModeLabel" type="Label" parent="UI/SettingsModal/VBox"]
+modulate = Color(0.75, 0.78, 0.86, 1)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Pixel Mode (Texture Filter)"
+
+[node name="FilterRow" type="HBoxContainer" parent="UI/SettingsModal/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="NearestBtn" type="Button" parent="UI/SettingsModal/VBox/FilterRow"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+toggle_mode = true
+button_pressed = true
+text = "Nearest (Sharp)"
+
+[node name="LinearBtn" type="Button" parent="UI/SettingsModal/VBox/FilterRow"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+toggle_mode = true
+text = "Linear (Smooth)"
+
+[node name="FilterHint" type="Label" parent="UI/SettingsModal/VBox"]
+modulate = Color(0.62, 0.66, 0.74, 1)
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = "Nearest keeps crisp pixel-art edges; Linear smooths strokes."
+autowrap_mode = 2
+
+[node name="CloseSettingsBtn" type="Button" parent="UI/SettingsModal/VBox"]
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+text = "Done"
+
+[node name="ExportModal" type="PanelContainer" parent="UI"]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -175.0
+offset_top = -175.0
+offset_right = 175.0
+offset_bottom = 175.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="VBox" type="VBoxContainer" parent="UI/ExportModal"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="UI/ExportModal/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "Export Settings"
+horizontal_alignment = 1
+
+[node name="FormatLabel" type="Label" parent="UI/ExportModal/VBox"]
+modulate = Color(0.75, 0.78, 0.86, 1)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Format"
+
+[node name="FormatOption" type="OptionButton" parent="UI/ExportModal/VBox"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+
+[node name="ScaleLabel" type="Label" parent="UI/ExportModal/VBox"]
+modulate = Color(0.75, 0.78, 0.86, 1)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Model Scale"
+
+[node name="ScaleOption" type="OptionButton" parent="UI/ExportModal/VBox"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+
+[node name="IncludeHiddenCheck" type="CheckButton" parent="UI/ExportModal/VBox"]
+layout_mode = 2
+button_pressed = true
+text = "Include Hidden Parts"
+
+[node name="BtnRow" type="HBoxContainer" parent="UI/ExportModal/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="CancelExportBtn" type="Button" parent="UI/ExportModal/VBox/BtnRow"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Cancel"
+
+[node name="ConfirmExportBtn" type="Button" parent="UI/ExportModal/VBox/BtnRow"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Export..."

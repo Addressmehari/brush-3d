@@ -64,12 +64,7 @@ const PALETTE_COLORS: Array[Color] = [
 @onready var hardness_slider: HSlider = $UI/ColorPopover/VBox/HardnessRow/HardnessSlider
 @onready var hardness_value_label: Label = $UI/ColorPopover/VBox/HardnessRow/HardnessValueLabel
 
-@onready var projects_home: PanelContainer = $UI/ProjectsHome
-@onready var home_import_btn: Button = $UI/ProjectsHome/Margin/VBox/CreateScroll/CreateRow/HomeImportBtn
-@onready var home_sphere_btn: Button = $UI/ProjectsHome/Margin/VBox/CreateScroll/CreateRow/HomeSphereBtn
-@onready var home_cube_btn: Button = $UI/ProjectsHome/Margin/VBox/CreateScroll/CreateRow/HomeCubeBtn
-@onready var home_torus_btn: Button = $UI/ProjectsHome/Margin/VBox/CreateScroll/CreateRow/HomeTorusBtn
-@onready var projects_grid: GridContainer = $UI/ProjectsHome/Margin/VBox/HomeScroll/ProjectsGrid
+@onready var projects_home: ProjectsMenu = $UI/ProjectsHome
 
 @onready var resolution_modal: PanelContainer = $UI/ResolutionModal
 @onready var res_128_btn: Button = $UI/ResolutionModal/VBox/Res128Btn
@@ -77,6 +72,18 @@ const PALETTE_COLORS: Array[Color] = [
 @onready var res_512_btn: Button = $UI/ResolutionModal/VBox/Res512Btn
 @onready var res_1024_btn: Button = $UI/ResolutionModal/VBox/Res1024Btn
 @onready var cancel_res_btn: Button = $UI/ResolutionModal/VBox/CancelResBtn
+
+@onready var settings_modal: PanelContainer = $UI/SettingsModal
+@onready var nearest_btn: Button = $UI/SettingsModal/VBox/FilterRow/NearestBtn
+@onready var linear_btn: Button = $UI/SettingsModal/VBox/FilterRow/LinearBtn
+@onready var close_settings_btn: Button = $UI/SettingsModal/VBox/CloseSettingsBtn
+
+@onready var export_modal: PanelContainer = $UI/ExportModal
+@onready var format_option: OptionButton = $UI/ExportModal/VBox/FormatOption
+@onready var scale_option: OptionButton = $UI/ExportModal/VBox/ScaleOption
+@onready var include_hidden_check: CheckButton = $UI/ExportModal/VBox/IncludeHiddenCheck
+@onready var cancel_export_btn: Button = $UI/ExportModal/VBox/BtnRow/CancelExportBtn
+@onready var confirm_export_btn: Button = $UI/ExportModal/VBox/BtnRow/ConfirmExportBtn
 
 @onready var inspector_panel: PanelContainer = $UI/InspectorPanel
 @onready var show_all_btn: Button = $UI/InspectorPanel/VBox/Header/ShowAllBtn
@@ -168,10 +175,30 @@ func _ready() -> void:
 	more_popup.add_item("Switch Sample Model", 1)
 	more_popup.add_item("Export GLB", 2)
 	more_popup.add_item("Reset Camera View", 3)
+	more_popup.add_item("Settings...", 6)
 	more_popup.add_separator()
 	more_popup.add_item("Clear All Paint", 4)
 	more_popup.add_item("Hide UI (Full Screen)", 5)
 	more_popup.id_pressed.connect(_on_more_menu_selected)
+
+	nearest_btn.pressed.connect(func(): _set_pixel_filter_mode(true))
+	linear_btn.pressed.connect(func(): _set_pixel_filter_mode(false))
+	close_settings_btn.pressed.connect(func(): settings_modal.visible = false)
+
+	format_option.add_item("GLB Binary (.glb - Embedded)", 0)
+	format_option.add_item("glTF Scene (.gltf + .png)", 1)
+	format_option.add_item("Painted Texture Only (.png)", 2)
+	scale_option.add_item("0.5x", 0)
+	scale_option.add_item("1.0x (Default)", 1)
+	scale_option.add_item("2.0x", 2)
+	scale_option.add_item("10.0x", 3)
+	scale_option.select(1)
+	cancel_export_btn.pressed.connect(func(): export_modal.visible = false)
+	confirm_export_btn.pressed.connect(_on_confirm_export_pressed)
+	_style_mirror_axis_btn(confirm_export_btn, Color(0.24, 0.55, 0.98))
+	var exp_sb := confirm_export_btn.get_theme_stylebox("pressed") as StyleBoxFlat
+	if exp_sb:
+		confirm_export_btn.add_theme_stylebox_override("normal", exp_sb)
 	paint_canvas.history_changed.connect(_on_history_changed)
 	paint_canvas.parts_changed.connect(_refresh_parts_inspector)
 	get_viewport().size_changed.connect(_update_responsive_layout)
@@ -211,11 +238,19 @@ func _ready() -> void:
 	if rec_sb:
 		res_512_btn.add_theme_stylebox_override("normal", rec_sb)
 
-	home_import_btn.pressed.connect(_on_import_pressed)
-	home_import_btn.modulate = Color(0.75, 0.88, 1.0)
-	home_sphere_btn.pressed.connect(func(): _create_new_sample_project("sphere"))
-	home_cube_btn.pressed.connect(func(): _create_new_sample_project("cube"))
-	home_torus_btn.pressed.connect(func(): _create_new_sample_project("torus"))
+	projects_home.open_project_requested.connect(_on_load_project)
+	projects_home.new_sample_requested.connect(_create_new_sample_project)
+	projects_home.import_requested.connect(_on_import_pressed)
+	projects_home.delete_project_requested.connect(func(p_id: String, p_name: String):
+		_confirm_action(
+			"Delete Project?",
+			"Delete '%s' permanently? This cannot be undone." % p_name,
+			"Delete",
+			func():
+				ProjectStorage.delete_project(p_id)
+				projects_home.refresh_projects()
+		)
+	)
 
 	show_all_btn.pressed.connect(func(): paint_canvas.show_all_parts())
 	close_parts_btn.pressed.connect(func(): parts_btn.button_pressed = false)
@@ -382,6 +417,23 @@ func _on_more_menu_selected(id: int) -> void:
 				func(): paint_canvas.clear_paint()
 			)
 		5: _on_focus_toggled(true)
+		6:
+			_sync_settings_ui()
+			_fade_in_control(settings_modal, 0.14)
+
+
+func _sync_settings_ui() -> void:
+	nearest_btn.set_pressed_no_signal(paint_canvas.use_nearest_filter)
+	linear_btn.set_pressed_no_signal(not paint_canvas.use_nearest_filter)
+
+
+func _set_pixel_filter_mode(use_nearest: bool) -> void:
+	paint_canvas.set_texture_filter_mode(use_nearest)
+	_sync_settings_ui()
+	if not _active_project_id.is_empty():
+		_project_dirty = true
+		status_label.text = "%s • %s" % [_active_project_name, "Nearest (Sharp)" if use_nearest else "Linear (Smooth)"]
+		_auto_save_timer.start()
 
 
 func _on_focus_toggled(hide_ui: bool) -> void:
@@ -424,13 +476,7 @@ func _update_responsive_layout() -> void:
 	inspector_panel.offset_top = 64.0
 	inspector_panel.offset_bottom = minf(340.0, vp_size.y * 0.45)
 
-	if projects_grid:
-		if vp_size.x < 620.0:
-			projects_grid.columns = 2
-		elif vp_size.x < 980.0:
-			projects_grid.columns = 3
-		else:
-			projects_grid.columns = 4
+	projects_home.update_columns(vp_size.x)
 
 
 func _apply_procreate_theme() -> void:
@@ -465,10 +511,6 @@ func _apply_procreate_theme() -> void:
 	theme.set_color("font_color", "Button", Color(0.94, 0.95, 0.98))
 	theme.set_color("font_pressed_color", "Button", Color.WHITE)
 	theme.set_color("font_disabled_color", "Button", Color(0.5, 0.52, 0.58))
-
-	var home_sb := StyleBoxFlat.new()
-	home_sb.bg_color = Color(0.055, 0.062, 0.085, 1.0)
-	projects_home.add_theme_stylebox_override("panel", home_sb)
 
 	# Procreate-style thick rounded sliders & circular grabbers
 	var h_track := StyleBoxFlat.new()
@@ -655,7 +697,7 @@ func _show_projects_home() -> void:
 	color_popover.visible = false
 	status_label.visible = false
 	show_ui_btn.visible = false
-	_refresh_project_grid()
+	projects_home.refresh_projects()
 	_fade_in_control(projects_home, 0.2)
 
 
@@ -673,128 +715,6 @@ func _show_editor_ui() -> void:
 	sym_btn.set_pressed_no_signal(false)
 	color_dot_btn.set_pressed_no_signal(false)
 	show_ui_btn.visible = false
-
-
-func _refresh_project_grid() -> void:
-	for child in projects_grid.get_children():
-		child.queue_free()
-
-	var projects := ProjectStorage.list_projects()
-	if projects.is_empty():
-		var empty_lbl := Label.new()
-		empty_lbl.text = "No projects yet. Tap + Sphere, + Cube, + Torus, or + Import 3D above!"
-		projects_grid.add_child(empty_lbl)
-		return
-
-	var card_sb := StyleBoxFlat.new()
-	card_sb.bg_color = Color(0.11, 0.125, 0.165, 1.0)
-	card_sb.border_width_left = 1
-	card_sb.border_width_top = 1
-	card_sb.border_width_right = 1
-	card_sb.border_width_bottom = 1
-	card_sb.border_color = Color(1, 1, 1, 0.12)
-	card_sb.corner_radius_top_left = 14
-	card_sb.corner_radius_top_right = 14
-	card_sb.corner_radius_bottom_left = 14
-	card_sb.corner_radius_bottom_right = 14
-	card_sb.content_margin_left = 10.0
-	card_sb.content_margin_right = 10.0
-	card_sb.content_margin_top = 10.0
-	card_sb.content_margin_bottom = 10.0
-
-	var thumb_bg_sb := StyleBoxFlat.new()
-	thumb_bg_sb.bg_color = Color(0.06, 0.07, 0.095, 1.0)
-	thumb_bg_sb.corner_radius_top_left = 10
-	thumb_bg_sb.corner_radius_top_right = 10
-	thumb_bg_sb.corner_radius_bottom_left = 10
-	thumb_bg_sb.corner_radius_bottom_right = 10
-
-	var accent_sb := StyleBoxFlat.new()
-	accent_sb.bg_color = Color(0.24, 0.55, 0.98, 1.0)
-	accent_sb.corner_radius_top_left = 10
-	accent_sb.corner_radius_top_right = 10
-	accent_sb.corner_radius_bottom_left = 10
-	accent_sb.corner_radius_bottom_right = 10
-
-	var now_sec := int(Time.get_unix_time_from_system())
-
-	for proj in projects:
-		var card := PanelContainer.new()
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.custom_minimum_size = Vector2(180, 236)
-		card.add_theme_stylebox_override("panel", card_sb)
-
-		var vbox := VBoxContainer.new()
-		vbox.add_theme_constant_override("separation", 8)
-		card.add_child(vbox)
-
-		var thumb_frame := PanelContainer.new()
-		thumb_frame.custom_minimum_size = Vector2(0, 130)
-		thumb_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		thumb_frame.add_theme_stylebox_override("panel", thumb_bg_sb)
-		vbox.add_child(thumb_frame)
-
-		var thumb_rect := TextureRect.new()
-		thumb_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		thumb_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		if proj["thumb"] != null:
-			thumb_rect.texture = proj["thumb"]
-		thumb_frame.add_child(thumb_rect)
-
-		var name_lbl := Label.new()
-		name_lbl.text = str(proj["name"])
-		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		vbox.add_child(name_lbl)
-
-		var time_lbl := Label.new()
-		time_lbl.text = _format_time_ago(now_sec, int(proj["updated_at"]))
-		time_lbl.add_theme_font_size_override("font_size", 11)
-		time_lbl.modulate = Color(0.62, 0.66, 0.74)
-		vbox.add_child(time_lbl)
-
-		var btn_row := HBoxContainer.new()
-		btn_row.add_theme_constant_override("separation", 6)
-		vbox.add_child(btn_row)
-
-		var p_id: String = proj["id"]
-		var p_name: String = str(proj["name"])
-		var open_b := Button.new()
-		open_b.text = "Open"
-		open_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		open_b.custom_minimum_size = Vector2(0, 34)
-		open_b.add_theme_stylebox_override("normal", accent_sb)
-		open_b.pressed.connect(func(): _on_load_project(p_id))
-		btn_row.add_child(open_b)
-
-		var del_b := Button.new()
-		del_b.text = "Del"
-		del_b.custom_minimum_size = Vector2(50, 34)
-		del_b.pressed.connect(func():
-			_confirm_action(
-				"Delete Project?",
-				"Delete '%s' permanently? This cannot be undone." % p_name,
-				"Delete",
-				func():
-					ProjectStorage.delete_project(p_id)
-					_refresh_project_grid()
-			)
-		)
-		btn_row.add_child(del_b)
-
-		projects_grid.add_child(card)
-
-
-static func _format_time_ago(now_sec: int, then_sec: int) -> String:
-	if then_sec <= 0:
-		return "Saved locally"
-	var diff := maxi(now_sec - then_sec, 0)
-	if diff < 60:
-		return "Just now"
-	if diff < 3600:
-		return "%dm ago" % (diff / 60)
-	if diff < 86400:
-		return "%dh ago" % (diff / 3600)
-	return "%dd ago" % (diff / 86400)
 
 
 func _refresh_parts_inspector() -> void:
@@ -914,7 +834,8 @@ func _perform_auto_save() -> void:
 	if _current_model == null or _active_project_id.is_empty():
 		return
 	var thumb := _capture_thumbnail()
-	var res := ProjectStorage.save_project(_active_project_id, _active_project_name, _current_model, paint_canvas.get_base_images(), thumb, _active_tex_size)
+	var filter_str := "nearest" if paint_canvas.use_nearest_filter else "linear"
+	var res := ProjectStorage.save_project(_active_project_id, _active_project_name, _current_model, paint_canvas.get_base_images(), thumb, _active_tex_size, filter_str)
 	if res["ok"]:
 		_project_dirty = false
 		status_label.text = "%s • Saved" % _active_project_name
@@ -955,6 +876,9 @@ func _on_load_project(project_id: String) -> void:
 	var saved_tex: int = int(res.get("tex_size", 0))
 	if saved_tex > 0:
 		_active_tex_size = saved_tex
+	var saved_filter: String = str(res.get("filter_mode", "nearest"))
+	paint_canvas.set_texture_filter_mode(saved_filter != "linear")
+	_sync_settings_ui()
 	_project_dirty = false
 	_show_editor_ui()
 	_set_active_model(res["node"], "%s • Saved" % _active_project_name, saved_tex)
@@ -977,19 +901,59 @@ func _update_history_buttons() -> void:
 func _on_export_pressed() -> void:
 	if _current_model == null:
 		return
-	export_dialog.current_file = "painted_model.glb"
+	_fade_in_control(export_modal, 0.14)
+
+
+func _on_confirm_export_pressed() -> void:
+	export_modal.visible = false
+	var fmt_id := format_option.get_selected_id()
+	var base_name := _active_project_name if not _active_project_name.is_empty() else "painted_model"
+	match fmt_id:
+		1:
+			export_dialog.filters = PackedStringArray(["*.gltf ; glTF Scene"])
+			export_dialog.current_file = "%s.gltf" % base_name
+		2:
+			export_dialog.filters = PackedStringArray(["*.png ; PNG Texture"])
+			export_dialog.current_file = "%s_tex.png" % base_name
+		_:
+			export_dialog.filters = PackedStringArray(["*.glb ; GLB Binary"])
+			export_dialog.current_file = "%s.glb" % base_name
 	export_dialog.popup_centered_ratio(0.8)
 
 
 func _on_export_file_selected(path: String) -> void:
 	if _current_model == null:
 		return
-	paint_canvas.show_all_parts()
-	var out_path := path if path.to_lower().ends_with(".glb") else (path + ".glb")
+	if include_hidden_check.button_pressed:
+		paint_canvas.show_all_parts()
+
+	var fmt_id := format_option.get_selected_id()
+	if fmt_id == 2:
+		var imgs := paint_canvas.get_painted_images()
+		if imgs.is_empty():
+			status_label.text = "No textures to export"
+			return
+		var base_path := path.get_basename()
+		for i in range(imgs.size()):
+			var out_png := (base_path + ".png") if imgs.size() == 1 else ("%s_%d.png" % [base_path, i])
+			var err := imgs[i].save_png(out_png)
+			if err != OK:
+				status_label.text = "PNG save failed (%d)" % err
+				return
+		status_label.text = "Exported %d PNG(s)" % imgs.size()
+		return
+
+	var ext := ".gltf" if fmt_id == 1 else ".glb"
+	var out_path := path if path.to_lower().ends_with(ext) else (path + ext)
 	status_label.text = "Exporting %s..." % out_path.get_file()
+
+	var scale_factors := [0.5, 1.0, 2.0, 10.0]
+	var s_idx := clampi(scale_option.selected, 0, scale_factors.size() - 1)
+	var exp_scale: float = scale_factors[s_idx]
 
 	var export_root := _current_model.duplicate()
 	_strip_paint_colliders(export_root)
+	export_root.scale = Vector3.ONE * exp_scale
 
 	var gltf := GLTFDocument.new()
 	var state := GLTFState.new()
@@ -1005,7 +969,7 @@ func _on_export_file_selected(path: String) -> void:
 		status_label.text = "Save failed (error %d)" % write_err
 		return
 
-	status_label.text = "Saved: %s" % out_path.get_file()
+	status_label.text = "Exported: %s" % out_path.get_file()
 
 
 func _strip_paint_colliders(node: Node) -> void:

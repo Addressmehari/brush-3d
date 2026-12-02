@@ -25,6 +25,7 @@ var MAX_UNDO_STEPS: int = 10 if (OS.has_feature("mobile") or OS.has_feature("and
 @export var mirror_x: bool = false
 @export var mirror_y: bool = false
 @export var mirror_z: bool = false
+@export var use_nearest_filter: bool = true
 
 var _targets: Array[Dictionary] = []
 var _colliders: Dictionary = {} # collider_id -> target_index
@@ -131,10 +132,26 @@ func set_mirror(axis: String, enabled: bool) -> void:
 		"z": mirror_z = enabled
 
 
+func set_texture_filter_mode(nearest: bool) -> void:
+	use_nearest_filter = nearest
+	var mode := BaseMaterial3D.TEXTURE_FILTER_NEAREST if nearest else BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	for t in _targets:
+		var mi: MeshInstance3D = t["mesh_instance"]
+		if mi and mi.material_override is StandardMaterial3D:
+			(mi.material_override as StandardMaterial3D).texture_filter = mode
+
+
 func get_base_images() -> Array[Image]:
 	var out: Array[Image] = []
 	for t in _targets:
 		out.append((t["base_image"] as Image).duplicate())
+	return out
+
+
+func get_painted_images() -> Array[Image]:
+	var out: Array[Image] = []
+	for t in _targets:
+		out.append((t["image"] as Image).duplicate())
 	return out
 
 
@@ -292,7 +309,7 @@ func setup_model(model_root: Node3D, custom_tex_size: int = 0) -> void:
 
 		var mat := StandardMaterial3D.new()
 		mat.albedo_texture = tex
-		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST if use_nearest_filter else BaseMaterial3D.TEXTURE_FILTER_LINEAR
 		mat.roughness = 0.72
 		mat.metallic = 0.05
 		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -614,10 +631,10 @@ func _paint_triangle(img: Image, base_img: Image, tri: Dictionary, center: Vecto
 	var min_v := minf(uv0.y, minf(uv1.y, uv2.y))
 	var max_v := maxf(uv0.y, maxf(uv1.y, uv2.y))
 
-	var px_min := clampi(int(floor(min_u * TEX_SIZE)) - 1, 0, TEX_SIZE - 1)
-	var px_max := clampi(int(ceil(max_u * TEX_SIZE)) + 1, 0, TEX_SIZE - 1)
-	var py_min := clampi(int(floor(min_v * TEX_SIZE)) - 1, 0, TEX_SIZE - 1)
-	var py_max := clampi(int(ceil(max_v * TEX_SIZE)) + 1, 0, TEX_SIZE - 1)
+	var px_min := clampi(int(floor(min_u * TEX_SIZE)) - 2, 0, TEX_SIZE - 1)
+	var px_max := clampi(int(ceil(max_u * TEX_SIZE)) + 2, 0, TEX_SIZE - 1)
+	var py_min := clampi(int(floor(min_v * TEX_SIZE)) - 2, 0, TEX_SIZE - 1)
+	var py_max := clampi(int(ceil(max_v * TEX_SIZE)) + 2, 0, TEX_SIZE - 1)
 
 	var v0: Vector3 = tri["v0"]
 	var v1: Vector3 = tri["v1"]
@@ -630,8 +647,12 @@ func _paint_triangle(img: Image, base_img: Image, tri: Dictionary, center: Vecto
 		return false
 	var inv_denom := 1.0 / denom
 
-	var uv_span := maxf(max_u - min_u, max_v - min_v)
-	var edge_margin := clampf(0.75 / maxf(uv_span * float(TEX_SIZE), 1.0), 0.02, 0.22)
+	# Exact per-edge barycentric margin in texels so skinny triangles have zero seam gaps
+	var gutter_px := 1.15 if use_nearest_filter else 1.45
+	var area_px := absf(denom) * float(TEX_SIZE)
+	var m0 := clampf(gutter_px * maxf(uv1.distance_to(uv2), 1e-5) / maxf(area_px, 1e-4), 0.02, 0.45)
+	var m1 := clampf(gutter_px * maxf(uv2.distance_to(uv0), 1e-5) / maxf(area_px, 1e-4), 0.02, 0.45)
+	var m2 := clampf(gutter_px * maxf(uv0.distance_to(uv1), 1e-5) / maxf(area_px, 1e-4), 0.02, 0.45)
 
 	var changed := false
 	var inv_tex := 1.0 / float(TEX_SIZE)
@@ -651,7 +672,7 @@ func _paint_triangle(img: Image, base_img: Image, tri: Dictionary, center: Vecto
 			var w2 := (d0.x * d2.y - d2.x * d0.y) * inv_denom
 			var w0 := 1.0 - w1 - w2
 
-			if w0 < -edge_margin or w1 < -edge_margin or w2 < -edge_margin:
+			if w0 < -m0 or w1 < -m1 or w2 < -m2:
 				continue
 
 			# Clamp gutter weights onto the triangle edge so border texels match the edge color
@@ -1436,8 +1457,11 @@ func _fill_triangle(img: Image, tri: Dictionary, target_rgb: Color, alpha: float
 	if absf(denom) < 1e-9:
 		return
 	var inv_denom := 1.0 / denom
-	var uv_span := maxf(max_u - min_u, max_v - min_v)
-	var edge_margin := clampf(1.35 / maxf(uv_span * float(TEX_SIZE), 1.0), 0.04, 0.28)
+	var gutter_px := 1.15 if use_nearest_filter else 1.45
+	var area_px := absf(denom) * float(TEX_SIZE)
+	var m0 := clampf(gutter_px * maxf(uv1.distance_to(uv2), 1e-5) / maxf(area_px, 1e-4), 0.02, 0.45)
+	var m1 := clampf(gutter_px * maxf(uv2.distance_to(uv0), 1e-5) / maxf(area_px, 1e-4), 0.02, 0.45)
+	var m2 := clampf(gutter_px * maxf(uv0.distance_to(uv1), 1e-5) / maxf(area_px, 1e-4), 0.02, 0.45)
 	var inv_tex := 1.0 / float(TEX_SIZE)
 
 	for py in range(py_min, py_max + 1):
@@ -1448,7 +1472,7 @@ func _fill_triangle(img: Image, tri: Dictionary, target_rgb: Color, alpha: float
 			var w1 := (d2.x * d1.y - d1.x * d2.y) * inv_denom
 			var w2 := (d0.x * d2.y - d2.x * d0.y) * inv_denom
 			var w0 := 1.0 - w1 - w2
-			if w0 < -edge_margin or w1 < -edge_margin or w2 < -edge_margin:
+			if w0 < -m0 or w1 < -m1 or w2 < -m2:
 				continue
 			if alpha >= 0.99:
 				img.set_pixel(px, py, target_rgb)

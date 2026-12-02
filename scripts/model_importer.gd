@@ -398,7 +398,7 @@ static func _build_non_overlapping_atlas_mesh(mesh: Mesh, tex_size: int = 512) -
 			return tri_sizes[a].y > tri_sizes[b].y
 		)
 
-		var pad := maxf(0.0022, 1.6 / float(maxi(tex_size, 128)))
+		var pad := maxf(0.0028, 2.2 / float(maxi(tex_size, 128)))
 		var uv_scale := sqrt(0.62 / maxf(total_area, 1e-6))
 		var packed := false
 		for _attempt in range(6):
