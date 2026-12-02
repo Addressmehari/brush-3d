@@ -23,19 +23,28 @@ const PALETTE_COLORS: Array[Color] = [
 @onready var paint_canvas: PaintCanvas3D = $PaintCanvas3D
 @onready var view_gizmo: ViewGizmo = $UI/GizmoPanel/ViewGizmo
 @onready var file_dialog: FileDialog = $UI/FileDialog
+@onready var export_dialog: FileDialog = $UI/ExportDialog
 
 @onready var import_btn: Button = $UI/TopBar/HBox/ImportBtn
 @onready var sample_btn: Button = $UI/TopBar/HBox/SampleBtn
 @onready var mode_btn: Button = $UI/TopBar/HBox/ModeBtn
 @onready var reset_view_btn: Button = $UI/TopBar/HBox/ResetViewBtn
+@onready var undo_btn: Button = $UI/TopBar/HBox/UndoBtn
+@onready var redo_btn: Button = $UI/TopBar/HBox/RedoBtn
+@onready var export_btn: Button = $UI/TopBar/HBox/ExportBtn
 @onready var status_label: Label = $UI/TopBar/HBox/StatusLabel
 
 @onready var zoom_in_btn: Button = $UI/ZoomControls/ZoomInBtn
 @onready var zoom_out_btn: Button = $UI/ZoomControls/ZoomOutBtn
 
+@onready var eraser_btn: Button = $UI/BottomBar/VBox/BrushRow/EraserBtn
 @onready var radius_slider: HSlider = $UI/BottomBar/VBox/BrushRow/RadiusSlider
 @onready var radius_value_label: Label = $UI/BottomBar/VBox/BrushRow/RadiusValueLabel
 @onready var clear_btn: Button = $UI/BottomBar/VBox/BrushRow/ClearBtn
+@onready var opacity_slider: HSlider = $UI/BottomBar/VBox/BrushDetailRow/OpacitySlider
+@onready var opacity_value_label: Label = $UI/BottomBar/VBox/BrushDetailRow/OpacityValueLabel
+@onready var hardness_slider: HSlider = $UI/BottomBar/VBox/BrushDetailRow/HardnessSlider
+@onready var hardness_value_label: Label = $UI/BottomBar/VBox/BrushDetailRow/HardnessValueLabel
 @onready var color_hbox: HBoxContainer = $UI/BottomBar/VBox/ColorScroll/ColorHBox
 @onready var custom_color_btn: ColorPickerButton = $UI/BottomBar/VBox/ColorScroll/ColorHBox/CustomColorBtn
 
@@ -66,17 +75,24 @@ func _ready() -> void:
 	sample_btn.pressed.connect(_on_sample_pressed)
 	mode_btn.pressed.connect(_on_mode_toggled)
 	reset_view_btn.pressed.connect(_on_reset_view_pressed)
+	undo_btn.pressed.connect(func(): paint_canvas.undo())
+	redo_btn.pressed.connect(func(): paint_canvas.redo())
+	export_btn.pressed.connect(_on_export_pressed)
+	paint_canvas.history_changed.connect(_update_history_buttons)
 
 	# Wire zoom buttons
 	zoom_in_btn.pressed.connect(func(): orbit_camera.zoom_by(0.82))
 	zoom_out_btn.pressed.connect(func(): orbit_camera.zoom_by(1.22))
 
 	# Wire brush controls
+	eraser_btn.toggled.connect(_on_eraser_toggled)
 	radius_slider.value_changed.connect(_on_radius_changed)
+	opacity_slider.value_changed.connect(_on_opacity_changed)
+	hardness_slider.value_changed.connect(_on_hardness_changed)
 	clear_btn.pressed.connect(func(): paint_canvas.clear_paint())
 	custom_color_btn.color_changed.connect(_on_custom_color_changed)
 
-	# Configure FileDialog
+	# Configure FileDialogs
 	file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	file_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	file_dialog.use_native_dialog = true
@@ -89,10 +105,19 @@ func _ready() -> void:
 	])
 	file_dialog.file_selected.connect(_on_file_selected)
 
+	export_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	export_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	export_dialog.use_native_dialog = true
+	export_dialog.filters = PackedStringArray(["*.glb ; glTF Binary"])
+	export_dialog.file_selected.connect(_on_export_file_selected)
+
 	_build_color_swatches()
 	_select_color(PALETTE_COLORS[0], 0)
 	_on_radius_changed(radius_slider.value)
+	_on_opacity_changed(opacity_slider.value)
+	_on_hardness_changed(hardness_slider.value)
 	_update_mode_button()
+	_update_history_buttons()
 
 	# Load initial sample model so user can paint right away
 	_load_sample_model(_sample_kinds[_sample_idx])
@@ -161,6 +186,68 @@ func _on_radius_changed(val: float) -> void:
 	radius_value_label.text = "%.2f" % val
 
 
+func _on_opacity_changed(val: float) -> void:
+	paint_canvas.set_brush_opacity(val)
+	opacity_value_label.text = "%d%%" % int(round(val * 100.0))
+
+
+func _on_hardness_changed(val: float) -> void:
+	paint_canvas.set_brush_hardness(val)
+	hardness_value_label.text = "%d%%" % int(round(val * 100.0))
+
+
+func _on_eraser_toggled(toggled_on: bool) -> void:
+	paint_canvas.set_eraser(toggled_on)
+	eraser_btn.text = "Tool: Eraser" if toggled_on else "Tool: Brush"
+
+
+func _update_history_buttons() -> void:
+	undo_btn.disabled = not paint_canvas.can_undo()
+	redo_btn.disabled = not paint_canvas.can_redo()
+
+
+func _on_export_pressed() -> void:
+	if _current_model == null:
+		return
+	export_dialog.current_file = "painted_model.glb"
+	export_dialog.popup_centered_ratio(0.8)
+
+
+func _on_export_file_selected(path: String) -> void:
+	if _current_model == null:
+		return
+	var out_path := path if path.to_lower().ends_with(".glb") else (path + ".glb")
+	status_label.text = "Exporting %s..." % out_path.get_file()
+
+	var export_root := _current_model.duplicate()
+	_strip_paint_colliders(export_root)
+
+	var gltf := GLTFDocument.new()
+	var state := GLTFState.new()
+	var err := gltf.append_from_scene(export_root, state)
+	export_root.queue_free()
+
+	if err != OK:
+		status_label.text = "Export failed (error %d)" % err
+		return
+
+	var write_err := gltf.write_to_filesystem(state, out_path)
+	if write_err != OK:
+		status_label.text = "Save failed (error %d)" % write_err
+		return
+
+	status_label.text = "Saved: %s" % out_path.get_file()
+
+
+func _strip_paint_colliders(node: Node) -> void:
+	for child in node.get_children():
+		if child is StaticBody3D and child.name == "PaintCollider":
+			node.remove_child(child)
+			child.queue_free()
+		else:
+			_strip_paint_colliders(child)
+
+
 func _on_mode_toggled() -> void:
 	_tool_mode = ToolMode.ORBIT if _tool_mode == ToolMode.PAINT else ToolMode.PAINT
 	_update_mode_button()
@@ -219,6 +306,19 @@ func _set_active_model(model: Node3D, display_name: String) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var key_ev := event as InputEventKey
+		if key_ev.pressed and not key_ev.echo and key_ev.ctrl_pressed:
+			if key_ev.keycode == KEY_Z:
+				if key_ev.shift_pressed:
+					paint_canvas.redo()
+				else:
+					paint_canvas.undo()
+				return
+			elif key_ev.keycode == KEY_Y:
+				paint_canvas.redo()
+				return
+
 	# Touch input (Android & touchscreens)
 	if event is InputEventScreenTouch:
 		if event.pressed:

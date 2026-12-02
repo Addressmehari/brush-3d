@@ -104,6 +104,23 @@ custom_minimum_size = Vector2(96, 40)
 layout_mode = 2
 text = "Reset View"
 
+[node name="UndoBtn" type="Button" parent="UI/TopBar/HBox"]
+custom_minimum_size = Vector2(72, 40)
+layout_mode = 2
+disabled = true
+text = "Undo"
+
+[node name="RedoBtn" type="Button" parent="UI/TopBar/HBox"]
+custom_minimum_size = Vector2(72, 40)
+layout_mode = 2
+disabled = true
+text = "Redo"
+
+[node name="ExportBtn" type="Button" parent="UI/TopBar/HBox"]
+custom_minimum_size = Vector2(96, 40)
+layout_mode = 2
+text = "Export GLB"
+
 [node name="StatusLabel" type="Label" parent="UI/TopBar/HBox"]
 layout_mode = 2
 size_flags_horizontal = 3
@@ -154,7 +171,7 @@ anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
 offset_left = 12.0
-offset_top = -132.0
+offset_top = -172.0
 offset_right = -12.0
 offset_bottom = -12.0
 grow_horizontal = 2
@@ -163,18 +180,24 @@ theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
 
 [node name="VBox" type="VBoxContainer" parent="UI/BottomBar"]
 layout_mode = 2
-theme_override_constants/separation = 10
+theme_override_constants/separation = 8
 
 [node name="BrushRow" type="HBoxContainer" parent="UI/BottomBar/VBox"]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 10
+
+[node name="EraserBtn" type="Button" parent="UI/BottomBar/VBox/BrushRow"]
+custom_minimum_size = Vector2(105, 36)
+layout_mode = 2
+toggle_mode = true
+text = "Tool: Brush"
 
 [node name="BrushNameLabel" type="Label" parent="UI/BottomBar/VBox/BrushRow"]
 layout_mode = 2
-text = "Brush Radius"
+text = "Radius"
 
 [node name="RadiusSlider" type="HSlider" parent="UI/BottomBar/VBox/BrushRow"]
-custom_minimum_size = Vector2(140, 32)
+custom_minimum_size = Vector2(120, 32)
 layout_mode = 2
 size_flags_horizontal = 3
 min_value = 0.03
@@ -183,15 +206,57 @@ step = 0.01
 value = 0.12
 
 [node name="RadiusValueLabel" type="Label" parent="UI/BottomBar/VBox/BrushRow"]
-custom_minimum_size = Vector2(48, 0)
+custom_minimum_size = Vector2(44, 0)
 layout_mode = 2
 text = "0.12"
 horizontal_alignment = 2
 
 [node name="ClearBtn" type="Button" parent="UI/BottomBar/VBox/BrushRow"]
-custom_minimum_size = Vector2(80, 36)
+custom_minimum_size = Vector2(74, 36)
 layout_mode = 2
 text = "Clear"
+
+[node name="BrushDetailRow" type="HBoxContainer" parent="UI/BottomBar/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="OpacityLabel" type="Label" parent="UI/BottomBar/VBox/BrushDetailRow"]
+layout_mode = 2
+text = "Opacity"
+
+[node name="OpacitySlider" type="HSlider" parent="UI/BottomBar/VBox/BrushDetailRow"]
+custom_minimum_size = Vector2(90, 28)
+layout_mode = 2
+size_flags_horizontal = 3
+min_value = 0.05
+max_value = 1.0
+step = 0.05
+value = 1.0
+
+[node name="OpacityValueLabel" type="Label" parent="UI/BottomBar/VBox/BrushDetailRow"]
+custom_minimum_size = Vector2(42, 0)
+layout_mode = 2
+text = "100%"
+horizontal_alignment = 2
+
+[node name="HardnessLabel" type="Label" parent="UI/BottomBar/VBox/BrushDetailRow"]
+layout_mode = 2
+text = "Hardness"
+
+[node name="HardnessSlider" type="HSlider" parent="UI/BottomBar/VBox/BrushDetailRow"]
+custom_minimum_size = Vector2(90, 28)
+layout_mode = 2
+size_flags_horizontal = 3
+min_value = 0.05
+max_value = 0.98
+step = 0.05
+value = 0.65
+
+[node name="HardnessValueLabel" type="Label" parent="UI/BottomBar/VBox/BrushDetailRow"]
+custom_minimum_size = Vector2(42, 0)
+layout_mode = 2
+text = "65%"
+horizontal_alignment = 2
 
 [node name="ColorScroll" type="ScrollContainer" parent="UI/BottomBar/VBox"]
 custom_minimum_size = Vector2(0, 52)
@@ -213,5 +278,13 @@ title = "Import 3D Model"
 size = Vector2i(720, 480)
 ok_button_text = "Open"
 file_mode = 0
+access = 2
+use_native_dialog = true
+
+[node name="ExportDialog" type="FileDialog" parent="UI"]
+title = "Export Painted Model (.glb)"
+size = Vector2i(720, 480)
+ok_button_text = "Save"
+file_mode = 4
 access = 2
 use_native_dialog = true

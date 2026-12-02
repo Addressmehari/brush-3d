@@ -6,14 +6,18 @@ extends Node3D
 
 signal stroke_started
 signal model_hovered(hitting: bool)
+signal history_changed
 
 const TEX_SIZE := 1024
 const GRID_CELL_SIZE := 0.22
+const MAX_UNDO_STEPS := 15
 const DEFAULT_BASE_COLOR := Color(0.92, 0.92, 0.94, 1.0)
 
 @export var brush_radius: float = 0.12
 @export var brush_color: Color = Color(0.92, 0.25, 0.25, 1.0)
 @export var brush_hardness: float = 0.65
+@export var brush_opacity: float = 1.0
+@export var is_eraser: bool = false
 
 var _targets: Array[Dictionary] = []
 var _colliders: Dictionary = {} # collider_id -> target_index
@@ -23,6 +27,11 @@ var _last_hit_normal := Vector3.UP
 var _cursor_mesh: MeshInstance3D
 var _visit_stamp := 0
 var _visited_tris := PackedInt32Array()
+
+var _undo_stack: Array[Array] = []
+var _redo_stack: Array[Array] = []
+var _pending_before: Array[Image] = []
+var _stroke_modified_targets: Dictionary = {} # target_idx -> true
 
 
 func _ready() -> void:
@@ -52,9 +61,7 @@ func _create_cursor() -> void:
 
 func set_brush_color(c: Color) -> void:
 	brush_color = c
-	if _cursor_mesh and _cursor_mesh.material_override is StandardMaterial3D:
-		var mat := _cursor_mesh.material_override as StandardMaterial3D
-		mat.albedo_color = Color(c.r, c.g, c.b, 0.35)
+	_update_cursor_color()
 
 
 func set_brush_radius(r: float) -> void:
@@ -63,21 +70,103 @@ func set_brush_radius(r: float) -> void:
 		_cursor_mesh.scale = Vector3.ONE * brush_radius
 
 
+func set_brush_opacity(o: float) -> void:
+	brush_opacity = clampf(o, 0.05, 1.0)
+
+
+func set_brush_hardness(h: float) -> void:
+	brush_hardness = clampf(h, 0.05, 0.98)
+
+
+func set_eraser(enabled: bool) -> void:
+	is_eraser = enabled
+	_update_cursor_color()
+
+
+func _update_cursor_color() -> void:
+	if _cursor_mesh and _cursor_mesh.material_override is StandardMaterial3D:
+		var mat := _cursor_mesh.material_override as StandardMaterial3D
+		var c := Color(0.95, 0.95, 0.98) if is_eraser else brush_color
+		mat.albedo_color = Color(c.r, c.g, c.b, 0.35)
+
+
+func can_undo() -> bool:
+	return not _undo_stack.is_empty()
+
+
+func can_redo() -> bool:
+	return not _redo_stack.is_empty()
+
+
+func undo() -> bool:
+	if _undo_stack.is_empty():
+		return false
+	var step: Array = _undo_stack.pop_back()
+	var redo_entry: Array = []
+	for item in step:
+		var idx: int = item["idx"]
+		var prev_img: Image = item["image"]
+		if idx >= 0 and idx < _targets.size():
+			var curr_img: Image = _targets[idx]["image"]
+			redo_entry.append({"idx": idx, "image": curr_img.duplicate()})
+			curr_img.copy_from(prev_img)
+			(_targets[idx]["texture"] as ImageTexture).update(curr_img)
+	_redo_stack.append(redo_entry)
+	history_changed.emit()
+	return true
+
+
+func redo() -> bool:
+	if _redo_stack.is_empty():
+		return false
+	var step: Array = _redo_stack.pop_back()
+	var undo_entry: Array = []
+	for item in step:
+		var idx: int = item["idx"]
+		var next_img: Image = item["image"]
+		if idx >= 0 and idx < _targets.size():
+			var curr_img: Image = _targets[idx]["image"]
+			undo_entry.append({"idx": idx, "image": curr_img.duplicate()})
+			curr_img.copy_from(next_img)
+			(_targets[idx]["texture"] as ImageTexture).update(curr_img)
+	_undo_stack.append(undo_entry)
+	history_changed.emit()
+	return true
+
+
 func clear_paint() -> void:
-	for target in _targets:
+	var undo_entry: Array = []
+	for idx in range(_targets.size()):
+		var target := _targets[idx]
 		var base_img: Image = target["base_image"]
 		var img: Image = target["image"]
+		undo_entry.append({"idx": idx, "image": img.duplicate()})
 		img.copy_from(base_img)
 		var tex: ImageTexture = target["texture"]
 		tex.update(img)
+	if not undo_entry.is_empty():
+		_push_undo_entry(undo_entry)
+
+
+func _push_undo_entry(entry: Array) -> void:
+	_undo_stack.append(entry)
+	if _undo_stack.size() > MAX_UNDO_STEPS:
+		_undo_stack.pop_front()
+	_redo_stack.clear()
+	history_changed.emit()
 
 
 func setup_model(model_root: Node3D) -> void:
 	_targets.clear()
 	_colliders.clear()
+	_undo_stack.clear()
+	_redo_stack.clear()
+	_pending_before.clear()
+	_stroke_modified_targets.clear()
 	_has_last_hit = false
 	if _cursor_mesh:
 		_cursor_mesh.visible = false
+	history_changed.emit()
 
 	var meshes: Array[MeshInstance3D] = []
 	_collect_meshes(model_root, meshes)
@@ -99,6 +188,7 @@ func setup_model(model_root: Node3D) -> void:
 		var trimesh := mi.mesh.create_trimesh_shape()
 		if trimesh == null:
 			continue
+		trimesh.backface_collision = true
 		col_shape.shape = trimesh
 		body.add_child(col_shape)
 		mi.add_child(body)
@@ -274,6 +364,25 @@ func update_cursor(camera: Camera3D, screen_pos: Vector2, show_cursor: bool) -> 
 
 func end_stroke() -> void:
 	_has_last_hit = false
+	if not _stroke_modified_targets.is_empty():
+		var undo_entry: Array = []
+		for idx_val in _stroke_modified_targets.keys():
+			var idx: int = idx_val
+			if idx < _pending_before.size() and _pending_before[idx] != null:
+				undo_entry.append({"idx": idx, "image": _pending_before[idx]})
+		if not undo_entry.is_empty():
+			_push_undo_entry(undo_entry)
+	_stroke_modified_targets.clear()
+	_pending_before.clear()
+
+
+func _ensure_before_snapshot(target_idx: int) -> void:
+	if _pending_before.size() != _targets.size():
+		_pending_before.resize(_targets.size())
+	if _pending_before[target_idx] == null:
+		var img: Image = _targets[target_idx]["image"]
+		_pending_before[target_idx] = img.duplicate()
+	_stroke_modified_targets[target_idx] = true
 
 
 func paint_at_screen_pos(camera: Camera3D, screen_pos: Vector2, is_continuation: bool) -> bool:
@@ -328,12 +437,14 @@ func _dab_sphere(center: Vector3, hit_normal: Vector3) -> void:
 	var min_cell := _pos_to_cell(sphere_aabb.position)
 	var max_cell := _pos_to_cell(sphere_aabb.end)
 
-	for target in _targets:
+	for target_idx in range(_targets.size()):
+		var target := _targets[target_idx]
 		var model_aabb: AABB = target["aabb"]
 		if not model_aabb.intersects(sphere_aabb):
 			continue
 
 		var img: Image = target["image"]
+		var base_img: Image = target["base_image"]
 		var tris: Array[Dictionary] = target["triangles"]
 		var grid: Dictionary = target["grid"]
 		var modified := false
@@ -354,23 +465,22 @@ func _dab_sphere(center: Vector3, hit_normal: Vector3) -> void:
 						_visited_tris[ti] = stamp
 
 						var tri := tris[ti]
-						# Prevent bleeding onto opposite backfaces of thin walls
-						var tri_n: Vector3 = tri["normal"]
-						if tri_n.dot(hit_normal) < -0.25:
-							continue
-
 						var tri_aabb: AABB = tri["aabb"]
 						if not tri_aabb.intersects(sphere_aabb):
 							continue
 
-						if _paint_triangle(img, tri, center, r, r_sq):
+						# Snapshot before first pixel edit on this target in this stroke
+						if not _stroke_modified_targets.has(target_idx):
+							_ensure_before_snapshot(target_idx)
+
+						if _paint_triangle(img, base_img, tri, center, r, r_sq):
 							modified = true
 
 		if modified:
 			target["dirty"] = true
 
 
-func _paint_triangle(img: Image, tri: Dictionary, center: Vector3, r: float, r_sq: float) -> bool:
+func _paint_triangle(img: Image, base_img: Image, tri: Dictionary, center: Vector3, r: float, r_sq: float) -> bool:
 	var uv0: Vector2 = tri["uv0"]
 	var uv1: Vector2 = tri["uv1"]
 	var uv2: Vector2 = tri["uv2"]
@@ -404,7 +514,8 @@ func _paint_triangle(img: Image, tri: Dictionary, center: Vector3, r: float, r_s
 	var inv_r := 1.0 / r
 	var inv_soft := 1.0 / maxf(1.0 - brush_hardness, 0.05)
 	var target_rgb := Color(brush_color.r, brush_color.g, brush_color.b, 1.0)
-	var brush_a := brush_color.a
+	var brush_a := brush_color.a * brush_opacity
+	var erase_mode := is_eraser
 
 	for py in range(py_min, py_max + 1):
 		var v_coord := (float(py) + 0.5) * inv_tex
@@ -435,7 +546,8 @@ func _paint_triangle(img: Image, tri: Dictionary, center: Vector3, r: float, r_s
 			alpha = alpha * alpha * (3.0 - 2.0 * alpha) * brush_a
 
 			var existing := img.get_pixel(px, py)
-			var blended := existing.lerp(target_rgb, alpha)
+			var dst_col := base_img.get_pixel(px, py) if erase_mode else target_rgb
+			var blended := existing.lerp(dst_col, alpha)
 			img.set_pixel(px, py, blended)
 			changed = true
 
