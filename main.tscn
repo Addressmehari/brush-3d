@@ -310,7 +310,7 @@ anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
 offset_left = 12.0
-offset_top = -122.0
+offset_top = -128.0
 offset_right = -12.0
 offset_bottom = -12.0
 grow_horizontal = 2
@@ -322,7 +322,7 @@ layout_mode = 2
 theme_override_constants/separation = 8
 
 [node name="ToolScroll" type="ScrollContainer" parent="UI/BottomBar/VBox"]
-custom_minimum_size = Vector2(0, 38)
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 vertical_scroll_mode = 0
 
@@ -361,24 +361,37 @@ custom_minimum_size = Vector2(64, 36)
 layout_mode = 2
 text = "Clear"
 
-[node name="MirrorLabel" type="Label" parent="UI/BottomBar/VBox/ToolScroll/ToolRow"]
+[node name="SymSpacer" type="Control" parent="UI/BottomBar/VBox/ToolScroll/ToolRow"]
+custom_minimum_size = Vector2(8, 0)
 layout_mode = 2
-text = "  Sym:"
 
-[node name="MirrorXBtn" type="Button" parent="UI/BottomBar/VBox/ToolScroll/ToolRow"]
-custom_minimum_size = Vector2(42, 36)
+[node name="SymPill" type="PanelContainer" parent="UI/BottomBar/VBox/ToolScroll/ToolRow"]
+layout_mode = 2
+
+[node name="SymHBox" type="HBoxContainer" parent="UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="MirrorLabel" type="Label" parent="UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill/SymHBox"]
+modulate = Color(0.75, 0.78, 0.86, 1)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = " Mirror "
+
+[node name="MirrorXBtn" type="Button" parent="UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill/SymHBox"]
+custom_minimum_size = Vector2(46, 34)
 layout_mode = 2
 toggle_mode = true
 text = "X"
 
-[node name="MirrorYBtn" type="Button" parent="UI/BottomBar/VBox/ToolScroll/ToolRow"]
-custom_minimum_size = Vector2(42, 36)
+[node name="MirrorYBtn" type="Button" parent="UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill/SymHBox"]
+custom_minimum_size = Vector2(46, 34)
 layout_mode = 2
 toggle_mode = true
 text = "Y"
 
-[node name="MirrorZBtn" type="Button" parent="UI/BottomBar/VBox/ToolScroll/ToolRow"]
-custom_minimum_size = Vector2(42, 36)
+[node name="MirrorZBtn" type="Button" parent="UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill/SymHBox"]
+custom_minimum_size = Vector2(46, 34)
 layout_mode = 2
 toggle_mode = true
 text = "Z"

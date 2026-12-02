@@ -8,6 +8,7 @@ signal stroke_started
 signal model_hovered(hitting: bool)
 signal history_changed
 signal parts_changed
+signal part_selected(target_idx: int, part_idx: int)
 
 const TEX_SIZE := 1024
 const GRID_CELL_SIZE := 0.22
@@ -33,6 +34,9 @@ var _prev_mid_pos := Vector3.ZERO
 var _has_mid := false
 var _smooth_screen_pos := Vector2.ZERO
 var _cursor_mesh: MeshInstance3D
+var _outline_mesh: MeshInstance3D
+var _selected_target_idx: int = -1
+var _selected_part_idx: int = -1
 var _visit_stamp := 0
 var _visited_tris := PackedInt32Array()
 
@@ -44,6 +48,34 @@ var _stroke_modified_targets: Dictionary = {} # target_idx -> true
 
 func _ready() -> void:
 	_create_cursor()
+	_create_outline_mesh()
+
+
+func _create_outline_mesh() -> void:
+	_outline_mesh = MeshInstance3D.new()
+	_outline_mesh.name = "PartOutlineMesh"
+	_outline_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var outline_mat := StandardMaterial3D.new()
+	outline_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	outline_mat.albedo_color = Color(0.24, 0.55, 0.98, 1.0)
+	outline_mat.cull_mode = BaseMaterial3D.CULL_FRONT
+	outline_mat.grow = true
+	outline_mat.grow_amount = 0.024
+
+	var tint_mat := StandardMaterial3D.new()
+	tint_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tint_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tint_mat.albedo_color = Color(0.24, 0.58, 1.0, 0.36)
+	tint_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	tint_mat.grow = true
+	tint_mat.grow_amount = 0.004
+	tint_mat.no_depth_test = false
+	outline_mat.next_pass = tint_mat
+
+	_outline_mesh.material_override = outline_mat
+	_outline_mesh.visible = false
+	add_child(_outline_mesh)
 
 
 func _create_cursor() -> void:
@@ -200,6 +232,10 @@ func setup_model(model_root: Node3D) -> void:
 	_pending_before.clear()
 	_stroke_modified_targets.clear()
 	_has_last_hit = false
+	_selected_target_idx = -1
+	_selected_part_idx = -1
+	if _outline_mesh:
+		_outline_mesh.visible = false
 	if _cursor_mesh:
 		_cursor_mesh.visible = false
 	history_changed.emit()
@@ -1161,9 +1197,80 @@ func get_parts() -> Array[Dictionary]:
 				"part_idx": pi,
 				"name": p["name"],
 				"visible": p["visible"],
+				"selected": (ti == _selected_target_idx and pi == _selected_part_idx),
 				"tri_count": (p["tris"] as PackedInt32Array).size()
 			})
 	return out
+
+
+func has_selected_part() -> bool:
+	return _selected_target_idx >= 0 and _selected_part_idx >= 0
+
+
+func deselect_part() -> void:
+	if _selected_target_idx == -1 and _selected_part_idx == -1:
+		return
+	_selected_target_idx = -1
+	_selected_part_idx = -1
+	if _outline_mesh:
+		_outline_mesh.visible = false
+	part_selected.emit(-1, -1)
+	parts_changed.emit()
+
+
+func select_part(target_idx: int, part_idx: int) -> void:
+	if target_idx == _selected_target_idx and part_idx == _selected_part_idx:
+		deselect_part()
+		return
+	if target_idx < 0 or target_idx >= _targets.size():
+		deselect_part()
+		return
+	var target := _targets[target_idx]
+	var parts: Array = target.get("parts", [])
+	if part_idx < 0 or part_idx >= parts.size():
+		deselect_part()
+		return
+
+	var part: Dictionary = parts[part_idx]
+	if not part["visible"]:
+		deselect_part()
+		return
+
+	_selected_target_idx = target_idx
+	_selected_part_idx = part_idx
+
+	# Build world-space outline mesh from the selected part's triangles
+	var tris: Array[Dictionary] = target["triangles"]
+	var part_tris: PackedInt32Array = part["tris"]
+	var out_verts := PackedVector3Array()
+	var out_normals := PackedVector3Array()
+	out_verts.resize(part_tris.size() * 3)
+	out_normals.resize(part_tris.size() * 3)
+
+	for i in range(part_tris.size()):
+		var tri := tris[part_tris[i]]
+		var base := i * 3
+		out_verts[base] = tri["v0"]
+		out_verts[base + 1] = tri["v1"]
+		out_verts[base + 2] = tri["v2"]
+		var n: Vector3 = tri["normal"]
+		out_normals[base] = n
+		out_normals[base + 1] = n
+		out_normals[base + 2] = n
+
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = out_verts
+	arrays[Mesh.ARRAY_NORMAL] = out_normals
+
+	var outline_arr_mesh := ArrayMesh.new()
+	outline_arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if _outline_mesh:
+		_outline_mesh.mesh = outline_arr_mesh
+		_outline_mesh.visible = true
+
+	part_selected.emit(target_idx, part_idx)
+	parts_changed.emit()
 
 
 func set_part_visible(target_idx: int, part_idx: int, is_vis: bool) -> void:
@@ -1184,6 +1291,12 @@ func set_part_visible(target_idx: int, part_idx: int, is_vis: bool) -> void:
 	for ti in (part["tris"] as PackedInt32Array):
 		tri_vis[ti] = val
 
+	if not is_vis and target_idx == _selected_target_idx and part_idx == _selected_part_idx:
+		_selected_target_idx = -1
+		_selected_part_idx = -1
+		if _outline_mesh:
+			_outline_mesh.visible = false
+
 	_apply_target_visibility(target)
 	parts_changed.emit()
 
@@ -1199,6 +1312,28 @@ func show_all_parts() -> void:
 		if changed:
 			(target["tri_visible"] as PackedByteArray).fill(1)
 			_apply_target_visibility(target)
+	parts_changed.emit()
+
+
+func solo_part(target_idx: int, part_idx: int) -> void:
+	for ti in range(_targets.size()):
+		var target := _targets[ti]
+		var parts: Array = target.get("parts", [])
+		var tri_vis: PackedByteArray = target["tri_visible"]
+		tri_vis.fill(0)
+		for pi in range(parts.size()):
+			var p: Dictionary = parts[pi]
+			var is_target := (ti == target_idx and pi == part_idx)
+			p["visible"] = is_target
+			if is_target:
+				for tri_i in (p["tris"] as PackedInt32Array):
+					tri_vis[tri_i] = 1
+		_apply_target_visibility(target)
+	if _selected_target_idx >= 0 and (_selected_target_idx != target_idx or _selected_part_idx != part_idx):
+		_selected_target_idx = -1
+		_selected_part_idx = -1
+		if _outline_mesh:
+			_outline_mesh.visible = false
 	parts_changed.emit()
 
 

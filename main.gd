@@ -53,9 +53,10 @@ const PALETTE_COLORS: Array[Color] = [
 @onready var fill_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/FillBtn
 @onready var pick_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/PickBtn
 @onready var clear_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/ClearBtn
-@onready var mirror_x_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/MirrorXBtn
-@onready var mirror_y_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/MirrorYBtn
-@onready var mirror_z_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/MirrorZBtn
+@onready var sym_pill: PanelContainer = $UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill
+@onready var mirror_x_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill/SymHBox/MirrorXBtn
+@onready var mirror_y_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill/SymHBox/MirrorYBtn
+@onready var mirror_z_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill/SymHBox/MirrorZBtn
 
 @onready var radius_slider: VSlider = $UI/BrushSidebar/VBox/SlidersHBox/SizeCol/RadiusSlider
 @onready var radius_value_label: Label = $UI/BrushSidebar/VBox/SlidersHBox/SizeCol/RadiusValueLabel
@@ -107,6 +108,8 @@ var _prev_two_dist := 0.0
 var _three_swipe_triggered := false
 var _long_press_timer: Timer
 var _long_press_pos := Vector2.ZERO
+var _confirm_dialog: ConfirmationDialog
+var _confirm_callback: Callable
 
 
 func _ready() -> void:
@@ -123,7 +126,7 @@ func _ready() -> void:
 	undo_btn.pressed.connect(func(): paint_canvas.undo())
 	redo_btn.pressed.connect(func(): paint_canvas.redo())
 	projects_btn.pressed.connect(_on_projects_pressed)
-	parts_btn.toggled.connect(func(on: bool): inspector_panel.visible = on)
+	parts_btn.toggled.connect(_toggle_inspector_animated)
 	export_btn.pressed.connect(_on_export_pressed)
 	focus_btn.toggled.connect(_on_focus_toggled)
 	show_ui_btn.pressed.connect(func(): focus_btn.button_pressed = false)
@@ -142,6 +145,14 @@ func _ready() -> void:
 	_long_press_timer.one_shot = true
 	_long_press_timer.timeout.connect(_on_long_press_timeout)
 	add_child(_long_press_timer)
+
+	_confirm_dialog = ConfirmationDialog.new()
+	_confirm_dialog.confirmed.connect(func():
+		if _confirm_callback.is_valid():
+			_confirm_callback.call()
+			_confirm_callback = Callable()
+	)
+	$UI.add_child(_confirm_dialog)
 
 	# Wire ProjectsHome buttons
 	home_import_btn.pressed.connect(_on_import_pressed)
@@ -165,15 +176,22 @@ func _ready() -> void:
 	eraser_btn.pressed.connect(func(): _set_active_tool(ActiveTool.ERASER))
 	fill_btn.pressed.connect(func(): _set_active_tool(ActiveTool.FILL))
 	pick_btn.pressed.connect(func(): _set_active_tool(ActiveTool.PICK))
-	mirror_x_btn.toggled.connect(func(on: bool): paint_canvas.set_mirror("x", on))
-	mirror_y_btn.toggled.connect(func(on: bool): paint_canvas.set_mirror("y", on))
-	mirror_z_btn.toggled.connect(func(on: bool): paint_canvas.set_mirror("z", on))
+	mirror_x_btn.toggled.connect(func(on: bool): _on_mirror_toggled("x", on))
+	mirror_y_btn.toggled.connect(func(on: bool): _on_mirror_toggled("y", on))
+	mirror_z_btn.toggled.connect(func(on: bool): _on_mirror_toggled("z", on))
 
 	# Wire brush controls
 	radius_slider.value_changed.connect(_on_radius_changed)
 	opacity_slider.value_changed.connect(_on_opacity_changed)
 	hardness_slider.value_changed.connect(_on_hardness_changed)
-	clear_btn.pressed.connect(func(): paint_canvas.clear_paint())
+	clear_btn.pressed.connect(func():
+		_confirm_action(
+			"Clear All Paint?",
+			"Reset all painted strokes on this model back to its base?",
+			"Clear",
+			func(): paint_canvas.clear_paint()
+		)
+	)
 	custom_color_btn.color_changed.connect(_on_custom_color_changed)
 
 	# Configure FileDialogs
@@ -349,7 +367,8 @@ func _apply_procreate_theme() -> void:
 	theme.set_stylebox("normal", "Button", normal_sb)
 	theme.set_stylebox("hover", "Button", hover_sb)
 	theme.set_stylebox("pressed", "Button", pressed_sb)
-	theme.set_stylebox("focus", "Button", hover_sb)
+	theme.set_stylebox("hover_pressed", "Button", pressed_sb)
+	theme.set_stylebox("focus", "Button", StyleBoxEmpty.new())
 	theme.set_stylebox("disabled", "Button", disabled_sb)
 	theme.set_color("font_color", "Button", Color(0.94, 0.95, 0.98))
 	theme.set_color("font_pressed_color", "Button", Color.WHITE)
@@ -359,9 +378,145 @@ func _apply_procreate_theme() -> void:
 	home_sb.bg_color = Color(0.055, 0.062, 0.085, 1.0)
 	projects_home.add_theme_stylebox_override("panel", home_sb)
 
+	# Procreate-style thick rounded sliders & circular grabbers
+	var h_track := StyleBoxFlat.new()
+	h_track.bg_color = Color(0.16, 0.18, 0.24, 0.95)
+	h_track.corner_radius_top_left = 5
+	h_track.corner_radius_top_right = 5
+	h_track.corner_radius_bottom_left = 5
+	h_track.corner_radius_bottom_right = 5
+	h_track.content_margin_top = 4.0
+	h_track.content_margin_bottom = 4.0
+
+	var h_fill := h_track.duplicate()
+	h_fill.bg_color = Color(0.24, 0.55, 0.98, 1.0)
+
+	var h_fill_hi := h_track.duplicate()
+	h_fill_hi.bg_color = Color(0.38, 0.66, 1.0, 1.0)
+
+	var v_track := StyleBoxFlat.new()
+	v_track.bg_color = Color(0.16, 0.18, 0.24, 0.95)
+	v_track.corner_radius_top_left = 5
+	v_track.corner_radius_top_right = 5
+	v_track.corner_radius_bottom_left = 5
+	v_track.corner_radius_bottom_right = 5
+	v_track.content_margin_left = 4.0
+	v_track.content_margin_right = 4.0
+
+	var v_fill := v_track.duplicate()
+	v_fill.bg_color = Color(0.24, 0.55, 0.98, 1.0)
+
+	var v_fill_hi := v_track.duplicate()
+	v_fill_hi.bg_color = Color(0.38, 0.66, 1.0, 1.0)
+
+	var grabber_tex := _create_circle_texture(10, Color(0.96, 0.97, 1.0), Color(0.12, 0.14, 0.18, 0.6))
+	var grabber_hi_tex := _create_circle_texture(12, Color.WHITE, Color(0.24, 0.55, 0.98, 0.9))
+
+	for s_type in ["HSlider", "VSlider"]:
+		theme.set_icon("grabber", s_type, grabber_tex)
+		theme.set_icon("grabber_highlight", s_type, grabber_hi_tex)
+
+	theme.set_stylebox("slider", "HSlider", h_track)
+	theme.set_stylebox("grabber_area", "HSlider", h_fill)
+	theme.set_stylebox("grabber_area_highlight", "HSlider", h_fill_hi)
+
+	theme.set_stylebox("slider", "VSlider", v_track)
+	theme.set_stylebox("grabber_area", "VSlider", v_fill)
+	theme.set_stylebox("grabber_area_highlight", "VSlider", v_fill_hi)
+
 	for child in ui_root.get_children():
 		if child is Control and not (child is FileDialog):
 			(child as Control).theme = theme
+
+	# Sleek capsule + axis-colored active states for Symmetry (X=Red, Y=Green, Z=Blue)
+	var sym_sb := StyleBoxFlat.new()
+	sym_sb.bg_color = Color(0.10, 0.115, 0.155, 0.96)
+	sym_sb.border_width_left = 1
+	sym_sb.border_width_top = 1
+	sym_sb.border_width_right = 1
+	sym_sb.border_width_bottom = 1
+	sym_sb.border_color = Color(1, 1, 1, 0.12)
+	sym_sb.corner_radius_top_left = 12
+	sym_sb.corner_radius_top_right = 12
+	sym_sb.corner_radius_bottom_left = 12
+	sym_sb.corner_radius_bottom_right = 12
+	sym_sb.content_margin_left = 6.0
+	sym_sb.content_margin_right = 6.0
+	sym_sb.content_margin_top = 3.0
+	sym_sb.content_margin_bottom = 3.0
+	sym_pill.add_theme_stylebox_override("panel", sym_sb)
+
+	_style_mirror_axis_btn(mirror_x_btn, Color(0.90, 0.27, 0.27))
+	_style_mirror_axis_btn(mirror_y_btn, Color(0.24, 0.78, 0.38))
+	_style_mirror_axis_btn(mirror_z_btn, Color(0.24, 0.55, 0.98))
+
+
+func _style_mirror_axis_btn(btn: Button, active_col: Color) -> void:
+	var on_sb := StyleBoxFlat.new()
+	on_sb.bg_color = active_col
+	on_sb.corner_radius_top_left = 9
+	on_sb.corner_radius_top_right = 9
+	on_sb.corner_radius_bottom_left = 9
+	on_sb.corner_radius_bottom_right = 9
+
+	var on_hover_sb := on_sb.duplicate()
+	on_hover_sb.bg_color = active_col.lightened(0.12)
+
+	btn.add_theme_stylebox_override("pressed", on_sb)
+	btn.add_theme_stylebox_override("hover_pressed", on_hover_sb)
+	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+
+
+func _on_mirror_toggled(axis: String, on: bool) -> void:
+	paint_canvas.set_mirror(axis, on)
+	var active: Array[String] = []
+	if paint_canvas.mirror_x: active.append("X")
+	if paint_canvas.mirror_y: active.append("Y")
+	if paint_canvas.mirror_z: active.append("Z")
+	if not _active_project_name.is_empty():
+		var sym_text := ("Mirror: " + ", ".join(active)) if not active.is_empty() else "Mirror: Off"
+		status_label.text = "%s • %s" % [_active_project_name, sym_text]
+
+
+static func _create_circle_texture(radius: int, fill: Color, border_col: Color) -> ImageTexture:
+	var size := radius * 2 + 4
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var center := Vector2(size * 0.5, size * 0.5)
+	var r_outer := float(radius) + 1.0
+	var r_inner := float(radius) - 1.2
+	for y in range(size):
+		for x in range(size):
+			var d := Vector2(float(x) + 0.5, float(y) + 0.5).distance_to(center)
+			if d <= r_inner:
+				img.set_pixel(x, y, fill)
+			elif d <= r_outer:
+				var t := clampf((r_outer - d) / (r_outer - r_inner), 0.0, 1.0)
+				var col := border_col.lerp(fill, t)
+				col.a = clampf(t * 1.4, 0.0, 1.0)
+				img.set_pixel(x, y, col)
+	return ImageTexture.create_from_image(img)
+
+
+func _toggle_inspector_animated(on: bool) -> void:
+	if on:
+		var target_x := inspector_panel.offset_left
+		inspector_panel.modulate.a = 0.0
+		inspector_panel.visible = true
+		var tw := create_tween()
+		tw.set_trans(Tween.TRANS_CUBIC)
+		tw.set_ease(Tween.EASE_OUT)
+		tw.tween_property(inspector_panel, "modulate:a", 1.0, 0.2)
+		inspector_panel.offset_left = target_x - 16.0
+		tw.parallel().tween_property(inspector_panel, "offset_left", target_x, 0.2)
+	else:
+		if not inspector_panel.visible:
+			return
+		var tw := create_tween()
+		tw.set_trans(Tween.TRANS_CUBIC)
+		tw.set_ease(Tween.EASE_IN)
+		tw.tween_property(inspector_panel, "modulate:a", 0.0, 0.14)
+		tw.tween_callback(func(): inspector_panel.visible = false)
 
 
 func _set_active_tool(tool: ActiveTool) -> void:
@@ -498,6 +653,7 @@ func _refresh_project_grid() -> void:
 		vbox.add_child(btn_row)
 
 		var p_id: String = proj["id"]
+		var p_name: String = str(proj["name"])
 		var open_b := Button.new()
 		open_b.text = "Open"
 		open_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -510,8 +666,14 @@ func _refresh_project_grid() -> void:
 		del_b.text = "Del"
 		del_b.custom_minimum_size = Vector2(50, 34)
 		del_b.pressed.connect(func():
-			ProjectStorage.delete_project(p_id)
-			_refresh_project_grid()
+			_confirm_action(
+				"Delete Project?",
+				"Delete '%s' permanently? This cannot be undone." % p_name,
+				"Delete",
+				func():
+					ProjectStorage.delete_project(p_id)
+					_refresh_project_grid()
+			)
 		)
 		btn_row.add_child(del_b)
 
@@ -542,28 +704,91 @@ func _refresh_parts_inspector() -> void:
 		parts_list.add_child(empty_lbl)
 		return
 
+	var card_sb := StyleBoxFlat.new()
+	card_sb.bg_color = Color(0.12, 0.135, 0.18, 0.92)
+	card_sb.border_width_left = 1
+	card_sb.border_width_top = 1
+	card_sb.border_width_right = 1
+	card_sb.border_width_bottom = 1
+	card_sb.border_color = Color(1, 1, 1, 0.08)
+	card_sb.corner_radius_top_left = 10
+	card_sb.corner_radius_top_right = 10
+	card_sb.corner_radius_bottom_left = 10
+	card_sb.corner_radius_bottom_right = 10
+	card_sb.content_margin_left = 8.0
+	card_sb.content_margin_right = 8.0
+	card_sb.content_margin_top = 6.0
+	card_sb.content_margin_bottom = 6.0
+
+	var card_sel_sb := card_sb.duplicate()
+	card_sel_sb.bg_color = Color(0.16, 0.21, 0.30, 0.96)
+	card_sel_sb.border_width_left = 2
+	card_sel_sb.border_width_top = 2
+	card_sel_sb.border_width_right = 2
+	card_sel_sb.border_width_bottom = 2
+	card_sel_sb.border_color = Color(0.24, 0.55, 0.98, 1.0)
+
+	var vis_sb := StyleBoxFlat.new()
+	vis_sb.bg_color = Color(0.18, 0.45, 0.32, 0.95)
+	vis_sb.corner_radius_top_left = 8
+	vis_sb.corner_radius_top_right = 8
+	vis_sb.corner_radius_bottom_left = 8
+	vis_sb.corner_radius_bottom_right = 8
+
+	var hid_sb := vis_sb.duplicate()
+	hid_sb.bg_color = Color(0.18, 0.19, 0.24, 0.85)
+
 	for p in parts:
+		var is_sel: bool = p.get("selected", false)
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", card_sel_sb if is_sel else card_sb)
+
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 6)
+		card.add_child(row)
 
 		var eye_btn := Button.new()
-		eye_btn.custom_minimum_size = Vector2(58, 34)
+		eye_btn.custom_minimum_size = Vector2(52, 32)
 		var is_vis: bool = p["visible"]
 		eye_btn.text = "Show" if is_vis else "Hide"
-		eye_btn.modulate = Color(0.55, 1.0, 0.65) if is_vis else Color(0.6, 0.6, 0.65)
+		eye_btn.add_theme_stylebox_override("normal", vis_sb if is_vis else hid_sb)
 		var t_idx: int = p["target_idx"]
 		var p_idx: int = p["part_idx"]
 		eye_btn.pressed.connect(func(): paint_canvas.set_part_visible(t_idx, p_idx, not is_vis))
 		row.add_child(eye_btn)
 
+		var info_col := VBoxContainer.new()
+		info_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info_col.add_theme_constant_override("separation", 1)
+		info_col.mouse_filter = Control.MOUSE_FILTER_STOP
+		info_col.gui_input.connect(func(ev: InputEvent):
+			if (ev is InputEventMouseButton and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT and (ev as InputEventMouseButton).pressed) or (ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed):
+				paint_canvas.select_part(t_idx, p_idx)
+		)
+		row.add_child(info_col)
+
 		var name_lbl := Label.new()
 		name_lbl.text = p["name"]
-		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_lbl.add_theme_font_size_override("font_size", 12)
 		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		name_lbl.modulate = Color.WHITE if is_vis else Color(0.55, 0.55, 0.6)
-		row.add_child(name_lbl)
+		name_lbl.modulate = Color.WHITE if is_vis else Color(0.55, 0.56, 0.62)
+		info_col.add_child(name_lbl)
 
-		parts_list.add_child(row)
+		var tri_lbl := Label.new()
+		var tc: int = p["tri_count"]
+		tri_lbl.text = ("%d tris" % tc) if tc < 1000 else ("%.1fk tris" % (float(tc) / 1000.0))
+		tri_lbl.add_theme_font_size_override("font_size", 10)
+		tri_lbl.modulate = Color(0.58, 0.62, 0.7)
+		info_col.add_child(tri_lbl)
+
+		var solo_btn := Button.new()
+		solo_btn.custom_minimum_size = Vector2(44, 32)
+		solo_btn.text = "Solo"
+		solo_btn.add_theme_font_size_override("font_size", 11)
+		solo_btn.pressed.connect(func(): paint_canvas.solo_part(t_idx, p_idx))
+		row.add_child(solo_btn)
+
+		parts_list.add_child(card)
 
 
 func _on_history_changed() -> void:
@@ -714,7 +939,18 @@ func _on_import_pressed() -> void:
 	file_dialog.popup_centered_ratio(0.8)
 
 
+func _confirm_action(title_text: String, body_text: String, ok_label: String, action: Callable) -> void:
+	_confirm_dialog.title = title_text
+	_confirm_dialog.dialog_text = body_text
+	_confirm_dialog.ok_button_text = ok_label
+	_confirm_callback = action
+	_confirm_dialog.popup_centered()
+
+
 func _on_sample_pressed() -> void:
+	_auto_save_timer.stop()
+	if _project_dirty and _current_model != null:
+		_perform_auto_save()
 	_sample_idx = (_sample_idx + 1) % _sample_kinds.size()
 	_load_sample_model(_sample_kinds[_sample_idx])
 
@@ -854,7 +1090,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				paint_canvas.end_stroke()
 
 				var elapsed := Time.get_ticks_msec() - _gesture_start_ms
-				if _gesture_max_fingers == 2 and _gesture_max_move < 14.0 and elapsed < 320:
+				if _gesture_max_fingers == 1 and _gesture_max_move < 12.0 and elapsed < 320:
+					if paint_canvas.has_selected_part() and paint_canvas.raycast_model(camera, touch.position).is_empty():
+						paint_canvas.deselect_part()
+				elif _gesture_max_fingers == 2 and _gesture_max_move < 14.0 and elapsed < 320:
 					if paint_canvas.undo():
 						status_label.text = "%s • Undo" % _active_project_name
 				elif _gesture_max_fingers == 3 and _gesture_max_move < 16.0 and elapsed < 350:
@@ -912,6 +1151,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_LEFT:
 				_mouse_left_down = event.pressed
 				if event.pressed:
+					if paint_canvas.has_selected_part() and paint_canvas.raycast_model(camera, event.position).is_empty():
+						paint_canvas.deselect_part()
 					if _tool_mode == ToolMode.PAINT:
 						var hit := _handle_tool_press(event.position)
 						_mouse_orbit_from_bg = not hit
