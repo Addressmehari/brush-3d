@@ -26,21 +26,20 @@ const PALETTE_COLORS: Array[Color] = [
 @onready var file_dialog: FileDialog = $UI/FileDialog
 @onready var export_dialog: FileDialog = $UI/ExportDialog
 
-@onready var import_btn: Button = $UI/TopBar/TopScroll/HBox/ImportBtn
-@onready var sample_btn: Button = $UI/TopBar/TopScroll/HBox/SampleBtn
-@onready var mode_btn: Button = $UI/TopBar/TopScroll/HBox/ModeBtn
-@onready var reset_view_btn: Button = $UI/TopBar/TopScroll/HBox/ResetViewBtn
-@onready var undo_btn: Button = $UI/TopBar/TopScroll/HBox/UndoBtn
-@onready var redo_btn: Button = $UI/TopBar/TopScroll/HBox/RedoBtn
-@onready var projects_btn: Button = $UI/TopBar/TopScroll/HBox/ProjectsBtn
-@onready var parts_btn: Button = $UI/TopBar/TopScroll/HBox/PartsBtn
-@onready var export_btn: Button = $UI/TopBar/TopScroll/HBox/ExportBtn
-@onready var focus_btn: Button = $UI/TopBar/TopScroll/HBox/FocusBtn
-@onready var status_label: Label = $UI/TopBar/TopScroll/HBox/StatusLabel
+@onready var projects_btn: Button = $UI/TopBar/HBox/ProjectsBtn
+@onready var more_menu_btn: MenuButton = $UI/TopBar/HBox/MoreMenuBtn
+@onready var sym_btn: Button = $UI/TopBar/HBox/SymBtn
+@onready var mode_btn: Button = $UI/TopBar/HBox/ModeBtn
+@onready var brush_btn: Button = $UI/TopBar/HBox/BrushBtn
+@onready var fill_btn: Button = $UI/TopBar/HBox/FillBtn
+@onready var eraser_btn: Button = $UI/TopBar/HBox/EraserBtn
+@onready var parts_btn: Button = $UI/TopBar/HBox/PartsBtn
+@onready var color_dot_btn: Button = $UI/TopBar/HBox/ColorDotBtn
+
+@onready var status_label: Label = $UI/StatusLabel
 @onready var show_ui_btn: Button = $UI/ShowUIBtn
 
 @onready var top_bar: PanelContainer = $UI/TopBar
-@onready var bottom_bar: PanelContainer = $UI/BottomBar
 @onready var brush_sidebar: PanelContainer = $UI/BrushSidebar
 @onready var gizmo_panel: PanelContainer = $UI/GizmoPanel
 @onready var zoom_controls: VBoxContainer = $UI/ZoomControls
@@ -48,24 +47,22 @@ const PALETTE_COLORS: Array[Color] = [
 @onready var zoom_in_btn: Button = $UI/ZoomControls/ZoomInBtn
 @onready var zoom_out_btn: Button = $UI/ZoomControls/ZoomOutBtn
 
-@onready var brush_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/BrushBtn
-@onready var eraser_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/EraserBtn
-@onready var fill_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/FillBtn
-@onready var pick_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/PickBtn
-@onready var clear_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/ClearBtn
-@onready var sym_pill: PanelContainer = $UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill
-@onready var mirror_x_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill/SymHBox/MirrorXBtn
-@onready var mirror_y_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill/SymHBox/MirrorYBtn
-@onready var mirror_z_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill/SymHBox/MirrorZBtn
+@onready var radius_slider: VSlider = $UI/BrushSidebar/VBox/RadiusSlider
+@onready var pick_btn: Button = $UI/BrushSidebar/VBox/PickBtn
+@onready var opacity_slider: VSlider = $UI/BrushSidebar/VBox/OpacitySlider
+@onready var undo_btn: Button = $UI/BrushSidebar/VBox/UndoBtn
+@onready var redo_btn: Button = $UI/BrushSidebar/VBox/RedoBtn
 
-@onready var radius_slider: VSlider = $UI/BrushSidebar/VBox/SlidersHBox/SizeCol/RadiusSlider
-@onready var radius_value_label: Label = $UI/BrushSidebar/VBox/SlidersHBox/SizeCol/RadiusValueLabel
-@onready var opacity_slider: VSlider = $UI/BrushSidebar/VBox/SlidersHBox/OpacityCol/OpacitySlider
-@onready var opacity_value_label: Label = $UI/BrushSidebar/VBox/SlidersHBox/OpacityCol/OpacityValueLabel
-@onready var hardness_slider: HSlider = $UI/BrushSidebar/VBox/HardnessRow/HardnessSlider
-@onready var hardness_value_label: Label = $UI/BrushSidebar/VBox/HardnessRow/HardnessHeader/HardnessValueLabel
-@onready var color_hbox: HBoxContainer = $UI/BottomBar/VBox/ColorScroll/ColorHBox
-@onready var custom_color_btn: ColorPickerButton = $UI/BottomBar/VBox/ColorScroll/ColorHBox/CustomColorBtn
+@onready var sym_popover: PanelContainer = $UI/SymPopover
+@onready var mirror_x_btn: Button = $UI/SymPopover/SymHBox/MirrorXBtn
+@onready var mirror_y_btn: Button = $UI/SymPopover/SymHBox/MirrorYBtn
+@onready var mirror_z_btn: Button = $UI/SymPopover/SymHBox/MirrorZBtn
+
+@onready var color_popover: PanelContainer = $UI/ColorPopover
+@onready var color_grid: GridContainer = $UI/ColorPopover/VBox/ColorGrid
+@onready var custom_color_btn: ColorPickerButton = $UI/ColorPopover/VBox/CustomColorBtn
+@onready var hardness_slider: HSlider = $UI/ColorPopover/VBox/HardnessRow/HardnessSlider
+@onready var hardness_value_label: Label = $UI/ColorPopover/VBox/HardnessRow/HardnessValueLabel
 
 @onready var projects_home: PanelContainer = $UI/ProjectsHome
 @onready var home_import_btn: Button = $UI/ProjectsHome/Margin/VBox/Header/HomeImportBtn
@@ -106,30 +103,64 @@ var _gesture_max_move := 0.0
 var _prev_two_mid := Vector2.ZERO
 var _prev_two_dist := 0.0
 var _three_swipe_triggered := false
+var _had_multi_touch := false
+var _pending_tool_press := false
+var _pending_touch_pos := Vector2.ZERO
 var _long_press_timer: Timer
 var _long_press_pos := Vector2.ZERO
 var _confirm_dialog: ConfirmationDialog
 var _confirm_callback: Callable
+var _is_ui_hidden: bool = false
 
 
 func _ready() -> void:
+	# Scale UI cleanly for high-DPI mobile screens
+	if OS.has_feature("mobile") or OS.has_feature("android"):
+		var dpi := float(DisplayServer.screen_get_dpi())
+		var scale_f := clampf(dpi / 175.0, 1.85, 2.45) if dpi > 0.0 else 2.05
+		get_window().content_scale_factor = scale_f
+
 	# Wire camera -> gizmo sync
 	orbit_camera.camera_rotated.connect(view_gizmo.sync_camera_basis)
 	view_gizmo.view_selected.connect(_on_gizmo_view_selected)
 	view_gizmo.sync_camera_basis(camera.global_transform.basis)
 
-	# Wire top bar buttons
-	import_btn.pressed.connect(_on_import_pressed)
-	sample_btn.pressed.connect(_on_sample_pressed)
-	mode_btn.pressed.connect(_on_mode_toggled)
-	reset_view_btn.pressed.connect(_on_reset_view_pressed)
+	# Wire top bar & popovers
+	projects_btn.pressed.connect(_on_projects_pressed)
+	sym_btn.toggled.connect(func(on: bool):
+		sym_popover.visible = on
+		if on:
+			color_dot_btn.button_pressed = false
+	)
+	mode_btn.toggled.connect(func(on: bool):
+		_tool_mode = ToolMode.ORBIT if on else ToolMode.PAINT
+		_update_mode_button()
+	)
 	undo_btn.pressed.connect(func(): paint_canvas.undo())
 	redo_btn.pressed.connect(func(): paint_canvas.redo())
-	projects_btn.pressed.connect(_on_projects_pressed)
-	parts_btn.toggled.connect(_toggle_inspector_animated)
-	export_btn.pressed.connect(_on_export_pressed)
-	focus_btn.toggled.connect(_on_focus_toggled)
-	show_ui_btn.pressed.connect(func(): focus_btn.button_pressed = false)
+	parts_btn.toggled.connect(func(on: bool):
+		if on:
+			color_dot_btn.button_pressed = false
+			sym_btn.button_pressed = false
+		_toggle_inspector_animated(on)
+	)
+	color_dot_btn.toggled.connect(func(on: bool):
+		color_popover.visible = on
+		if on:
+			sym_btn.button_pressed = false
+			parts_btn.button_pressed = false
+	)
+	show_ui_btn.pressed.connect(func(): _on_focus_toggled(false))
+
+	var more_popup := more_menu_btn.get_popup()
+	more_popup.add_item("Import 3D Model", 0)
+	more_popup.add_item("Switch Sample Model", 1)
+	more_popup.add_item("Export GLB", 2)
+	more_popup.add_item("Reset Camera View", 3)
+	more_popup.add_separator()
+	more_popup.add_item("Clear All Paint", 4)
+	more_popup.add_item("Hide UI (Full Screen)", 5)
+	more_popup.id_pressed.connect(_on_more_menu_selected)
 	paint_canvas.history_changed.connect(_on_history_changed)
 	paint_canvas.parts_changed.connect(_refresh_parts_inspector)
 	get_viewport().size_changed.connect(_update_responsive_layout)
@@ -184,14 +215,6 @@ func _ready() -> void:
 	radius_slider.value_changed.connect(_on_radius_changed)
 	opacity_slider.value_changed.connect(_on_opacity_changed)
 	hardness_slider.value_changed.connect(_on_hardness_changed)
-	clear_btn.pressed.connect(func():
-		_confirm_action(
-			"Clear All Paint?",
-			"Reset all painted strokes on this model back to its base?",
-			"Clear",
-			func(): paint_canvas.clear_paint()
-		)
-	)
 	custom_color_btn.color_changed.connect(_on_custom_color_changed)
 
 	# Configure FileDialogs
@@ -229,15 +252,15 @@ func _build_color_swatches() -> void:
 	for i in PALETTE_COLORS.size():
 		var col := PALETTE_COLORS[i]
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(44, 44)
+		btn.custom_minimum_size = Vector2(36, 36)
 		btn.tooltip_text = "Brush Color"
 
 		var style := StyleBoxFlat.new()
 		style.bg_color = col
-		style.corner_radius_top_left = 22
-		style.corner_radius_top_right = 22
-		style.corner_radius_bottom_left = 22
-		style.corner_radius_bottom_right = 22
+		style.corner_radius_top_left = 18
+		style.corner_radius_top_right = 18
+		style.corner_radius_bottom_left = 18
+		style.corner_radius_bottom_right = 18
 		style.border_width_left = 2
 		style.border_width_right = 2
 		style.border_width_top = 2
@@ -250,26 +273,46 @@ func _build_color_swatches() -> void:
 		btn.add_theme_stylebox_override("normal", style)
 		btn.add_theme_stylebox_override("hover", hover)
 		btn.add_theme_stylebox_override("pressed", hover)
-		btn.add_theme_stylebox_override("focus", hover)
+		btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 
 		var idx := i
-		btn.pressed.connect(func(): _select_color(col, idx))
-		color_hbox.add_child(btn)
-		color_hbox.move_child(btn, color_hbox.get_child_count() - 2) # keep CustomColorBtn at the end
+		btn.pressed.connect(func():
+			_select_color(col, idx)
+			color_dot_btn.button_pressed = false
+		)
+		color_grid.add_child(btn)
 		_swatch_buttons.append(btn)
 
 
 func _select_color(col: Color, active_idx: int) -> void:
 	paint_canvas.set_brush_color(col)
 	custom_color_btn.color = col
+
+	var dot_sb := StyleBoxFlat.new()
+	dot_sb.bg_color = col
+	dot_sb.corner_radius_top_left = 19
+	dot_sb.corner_radius_top_right = 19
+	dot_sb.corner_radius_bottom_left = 19
+	dot_sb.corner_radius_bottom_right = 19
+	dot_sb.border_width_left = 2
+	dot_sb.border_width_right = 2
+	dot_sb.border_width_top = 2
+	dot_sb.border_width_bottom = 2
+	dot_sb.border_color = Color(1, 1, 1, 0.7)
+	color_dot_btn.add_theme_stylebox_override("normal", dot_sb)
+	color_dot_btn.add_theme_stylebox_override("hover", dot_sb)
+	color_dot_btn.add_theme_stylebox_override("pressed", dot_sb)
+	color_dot_btn.add_theme_stylebox_override("hover_pressed", dot_sb)
+	color_dot_btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+
 	for i in _swatch_buttons.size():
 		var style := _swatch_buttons[i].get_theme_stylebox("normal") as StyleBoxFlat
 		if style:
 			if i == active_idx:
-				style.border_width_left = 4
-				style.border_width_right = 4
-				style.border_width_top = 4
-				style.border_width_bottom = 4
+				style.border_width_left = 3
+				style.border_width_right = 3
+				style.border_width_top = 3
+				style.border_width_bottom = 3
 				style.border_color = Color.WHITE
 			else:
 				style.border_width_left = 2
@@ -285,12 +328,14 @@ func _on_custom_color_changed(col: Color) -> void:
 
 func _on_radius_changed(val: float) -> void:
 	paint_canvas.set_brush_radius(val)
-	radius_value_label.text = "%.2f" % val
+	if status_label and not _active_project_name.is_empty():
+		status_label.text = "Brush Size: %.2f" % val
 
 
 func _on_opacity_changed(val: float) -> void:
 	paint_canvas.set_brush_opacity(val)
-	opacity_value_label.text = "%d%%" % int(round(val * 100.0))
+	if status_label and not _active_project_name.is_empty():
+		status_label.text = "Opacity: %d%%" % int(round(val * 100.0))
 
 
 func _on_hardness_changed(val: float) -> void:
@@ -298,14 +343,33 @@ func _on_hardness_changed(val: float) -> void:
 	hardness_value_label.text = "%d%%" % int(round(val * 100.0))
 
 
+func _on_more_menu_selected(id: int) -> void:
+	match id:
+		0: _on_import_pressed()
+		1: _on_sample_pressed()
+		2: _on_export_pressed()
+		3: _on_reset_view_pressed()
+		4:
+			_confirm_action(
+				"Clear All Paint?",
+				"Reset all painted strokes on this model back to its base?",
+				"Clear",
+				func(): paint_canvas.clear_paint()
+			)
+		5: _on_focus_toggled(true)
+
+
 func _on_focus_toggled(hide_ui: bool) -> void:
+	_is_ui_hidden = hide_ui
 	top_bar.visible = not hide_ui
-	bottom_bar.visible = not hide_ui
 	brush_sidebar.visible = not hide_ui
 	gizmo_panel.visible = not hide_ui
 	zoom_controls.visible = not hide_ui
+	status_label.visible = not hide_ui
 	if hide_ui:
 		inspector_panel.visible = false
+		sym_popover.visible = false
+		color_popover.visible = false
 	else:
 		inspector_panel.visible = parts_btn.button_pressed
 	show_ui_btn.visible = hide_ui
@@ -313,29 +377,32 @@ func _on_focus_toggled(hide_ui: bool) -> void:
 
 func _update_responsive_layout() -> void:
 	var vp_size := get_viewport().get_visible_rect().size
-	var is_compact := vp_size.x < 720.0
+	var is_compact := vp_size.x < 680.0
 
-	var gizmo_size := 108.0 if is_compact else 132.0
+	var gizmo_size := 94.0 if is_compact else 112.0
 	view_gizmo.custom_minimum_size = Vector2(gizmo_size, gizmo_size)
-	gizmo_panel.offset_left = -(gizmo_size + 16.0)
-	gizmo_panel.offset_right = -12.0
-	gizmo_panel.offset_top = 76.0
-	gizmo_panel.offset_bottom = 76.0 + gizmo_size + 4.0
+	gizmo_panel.offset_left = -(gizmo_size + 12.0)
+	gizmo_panel.offset_right = -8.0
+	gizmo_panel.offset_top = 64.0
+	gizmo_panel.offset_bottom = 64.0 + gizmo_size + 4.0
 
-	zoom_controls.offset_top = gizmo_panel.offset_bottom + 10.0
-	zoom_controls.offset_bottom = zoom_controls.offset_top + 98.0
+	zoom_controls.offset_top = gizmo_panel.offset_bottom + 8.0
+	zoom_controls.offset_bottom = zoom_controls.offset_top + 84.0
 
-	if is_compact:
-		inspector_panel.offset_left = 88.0
-		inspector_panel.offset_right = minf(260.0, vp_size.x - 16.0)
-	else:
-		inspector_panel.offset_left = 92.0
-		inspector_panel.offset_right = 310.0
+	sym_popover.offset_top = 64.0
+	sym_popover.offset_bottom = 112.0
+	color_popover.offset_top = 64.0
+	color_popover.offset_bottom = 232.0
+
+	inspector_panel.offset_left = -minf(256.0, vp_size.x - 16.0)
+	inspector_panel.offset_right = -8.0
+	inspector_panel.offset_top = 64.0
+	inspector_panel.offset_bottom = minf(340.0, vp_size.y * 0.45)
 
 	if projects_grid:
-		if vp_size.x < 680.0:
+		if vp_size.x < 620.0:
 			projects_grid.columns = 2
-		elif vp_size.x < 1080.0:
+		elif vp_size.x < 980.0:
 			projects_grid.columns = 3
 		else:
 			projects_grid.columns = 4
@@ -395,26 +462,29 @@ func _apply_procreate_theme() -> void:
 	h_fill_hi.bg_color = Color(0.38, 0.66, 1.0, 1.0)
 
 	var v_track := StyleBoxFlat.new()
-	v_track.bg_color = Color(0.16, 0.18, 0.24, 0.95)
-	v_track.corner_radius_top_left = 5
-	v_track.corner_radius_top_right = 5
-	v_track.corner_radius_bottom_left = 5
-	v_track.corner_radius_bottom_right = 5
-	v_track.content_margin_left = 4.0
-	v_track.content_margin_right = 4.0
+	v_track.bg_color = Color(0.16, 0.17, 0.21, 0.95)
+	v_track.corner_radius_top_left = 11
+	v_track.corner_radius_top_right = 11
+	v_track.corner_radius_bottom_left = 11
+	v_track.corner_radius_bottom_right = 11
+	v_track.content_margin_left = 10.0
+	v_track.content_margin_right = 10.0
 
 	var v_fill := v_track.duplicate()
-	v_fill.bg_color = Color(0.24, 0.55, 0.98, 1.0)
+	v_fill.bg_color = Color(0.32, 0.35, 0.42, 0.95)
 
 	var v_fill_hi := v_track.duplicate()
-	v_fill_hi.bg_color = Color(0.38, 0.66, 1.0, 1.0)
+	v_fill_hi.bg_color = Color(0.24, 0.55, 0.98, 1.0)
 
-	var grabber_tex := _create_circle_texture(10, Color(0.96, 0.97, 1.0), Color(0.12, 0.14, 0.18, 0.6))
-	var grabber_hi_tex := _create_circle_texture(12, Color.WHITE, Color(0.24, 0.55, 0.98, 0.9))
+	var grabber_tex := _create_circle_texture(9, Color(0.96, 0.97, 1.0), Color(0.12, 0.14, 0.18, 0.6))
+	var grabber_hi_tex := _create_circle_texture(11, Color.WHITE, Color(0.24, 0.55, 0.98, 0.9))
+	var pill_tex := _create_pill_texture(24, 12, Color(0.84, 0.86, 0.90), Color(0.1, 0.11, 0.14, 0.55))
+	var pill_hi_tex := _create_pill_texture(26, 13, Color.WHITE, Color(0.24, 0.55, 0.98, 0.85))
 
-	for s_type in ["HSlider", "VSlider"]:
-		theme.set_icon("grabber", s_type, grabber_tex)
-		theme.set_icon("grabber_highlight", s_type, grabber_hi_tex)
+	theme.set_icon("grabber", "HSlider", grabber_tex)
+	theme.set_icon("grabber_highlight", "HSlider", grabber_hi_tex)
+	theme.set_icon("grabber", "VSlider", pill_tex)
+	theme.set_icon("grabber_highlight", "VSlider", pill_hi_tex)
 
 	theme.set_stylebox("slider", "HSlider", h_track)
 	theme.set_stylebox("grabber_area", "HSlider", h_fill)
@@ -427,24 +497,6 @@ func _apply_procreate_theme() -> void:
 	for child in ui_root.get_children():
 		if child is Control and not (child is FileDialog):
 			(child as Control).theme = theme
-
-	# Sleek capsule + axis-colored active states for Symmetry (X=Red, Y=Green, Z=Blue)
-	var sym_sb := StyleBoxFlat.new()
-	sym_sb.bg_color = Color(0.10, 0.115, 0.155, 0.96)
-	sym_sb.border_width_left = 1
-	sym_sb.border_width_top = 1
-	sym_sb.border_width_right = 1
-	sym_sb.border_width_bottom = 1
-	sym_sb.border_color = Color(1, 1, 1, 0.12)
-	sym_sb.corner_radius_top_left = 12
-	sym_sb.corner_radius_top_right = 12
-	sym_sb.corner_radius_bottom_left = 12
-	sym_sb.corner_radius_bottom_right = 12
-	sym_sb.content_margin_left = 6.0
-	sym_sb.content_margin_right = 6.0
-	sym_sb.content_margin_top = 3.0
-	sym_sb.content_margin_bottom = 3.0
-	sym_pill.add_theme_stylebox_override("panel", sym_sb)
 
 	_style_mirror_axis_btn(mirror_x_btn, Color(0.90, 0.27, 0.27))
 	_style_mirror_axis_btn(mirror_y_btn, Color(0.24, 0.78, 0.38))
@@ -492,6 +544,27 @@ static func _create_circle_texture(radius: int, fill: Color, border_col: Color) 
 				img.set_pixel(x, y, fill)
 			elif d <= r_outer:
 				var t := clampf((r_outer - d) / (r_outer - r_inner), 0.0, 1.0)
+				var col := border_col.lerp(fill, t)
+				col.a = clampf(t * 1.4, 0.0, 1.0)
+				img.set_pixel(x, y, col)
+	return ImageTexture.create_from_image(img)
+
+
+static func _create_pill_texture(w: int, h: int, fill: Color, border_col: Color) -> ImageTexture:
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var r := float(h) * 0.5
+	var c_left := Vector2(r, r)
+	var c_right := Vector2(float(w) - r, r)
+	for y in range(h):
+		for x in range(w):
+			var p := Vector2(float(x) + 0.5, float(y) + 0.5)
+			var cx := clampf(p.x, c_left.x, c_right.x)
+			var d := p.distance_to(Vector2(cx, r))
+			if d <= r - 1.2:
+				img.set_pixel(x, y, fill)
+			elif d <= r:
+				var t := clampf((r - d) / 1.2, 0.0, 1.0)
 				var col := border_col.lerp(fill, t)
 				col.a = clampf(t * 1.4, 0.0, 1.0)
 				img.set_pixel(x, y, col)
@@ -549,11 +622,13 @@ func _fade_in_control(ctrl: Control, duration: float = 0.18) -> void:
 
 func _show_projects_home() -> void:
 	top_bar.visible = false
-	bottom_bar.visible = false
 	brush_sidebar.visible = false
 	gizmo_panel.visible = false
 	zoom_controls.visible = false
 	inspector_panel.visible = false
+	sym_popover.visible = false
+	color_popover.visible = false
+	status_label.visible = false
 	show_ui_btn.visible = false
 	_refresh_project_grid()
 	_fade_in_control(projects_home, 0.2)
@@ -561,13 +636,17 @@ func _show_projects_home() -> void:
 
 func _show_editor_ui() -> void:
 	projects_home.visible = false
-	focus_btn.set_pressed_no_signal(false)
+	_is_ui_hidden = false
 	_fade_in_control(top_bar, 0.18)
-	_fade_in_control(bottom_bar, 0.18)
 	_fade_in_control(brush_sidebar, 0.18)
 	_fade_in_control(gizmo_panel, 0.18)
 	zoom_controls.visible = true
+	status_label.visible = true
 	inspector_panel.visible = parts_btn.button_pressed
+	sym_popover.visible = false
+	color_popover.visible = false
+	sym_btn.set_pressed_no_signal(false)
+	color_dot_btn.set_pressed_no_signal(false)
 	show_ui_btn.visible = false
 
 
@@ -920,11 +999,11 @@ func _on_mode_toggled() -> void:
 
 
 func _update_mode_button() -> void:
-	if _tool_mode == ToolMode.PAINT:
-		mode_btn.text = "Mode: Paint"
-	else:
-		mode_btn.text = "Mode: Orbit"
+	mode_btn.set_pressed_no_signal(_tool_mode == ToolMode.ORBIT)
+	if _tool_mode == ToolMode.ORBIT:
 		paint_canvas.update_cursor(camera, Vector2.ZERO, false)
+	if status_label and not _active_project_name.is_empty():
+		status_label.text = "%s • %s" % [_active_project_name, "Orbit Mode" if _tool_mode == ToolMode.ORBIT else "Paint Mode"]
 
 
 func _on_reset_view_pressed() -> void:
@@ -1007,10 +1086,11 @@ func _handle_tool_press(screen_pos: Vector2) -> bool:
 
 
 func _on_long_press_timeout() -> void:
-	if _touches.size() != 1 or projects_home.visible or _tool_mode != ToolMode.PAINT:
+	if _touches.size() != 1 or projects_home.visible or _tool_mode != ToolMode.PAINT or _had_multi_touch:
 		return
 	var res := paint_canvas.pick_color_at_screen_pos(camera, _long_press_pos)
 	if res["ok"]:
+		_pending_tool_press = false
 		if _is_painting:
 			_is_painting = false
 			paint_canvas.end_stroke()
@@ -1041,6 +1121,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		if touch.pressed:
+			if sym_popover.visible or color_popover.visible:
+				sym_btn.button_pressed = false
+				color_dot_btn.button_pressed = false
 			_touches[touch.index] = touch.position
 			_touch_start_pos[touch.index] = touch.position
 			var now_ms := Time.get_ticks_msec()
@@ -1051,28 +1134,27 @@ func _unhandled_input(event: InputEvent) -> void:
 				_gesture_start_ms = now_ms
 				_gesture_max_move = 0.0
 				_three_swipe_triggered = false
+				_had_multi_touch = false
 
 				if _tool_mode == ToolMode.PAINT:
-					var hit := _handle_tool_press(touch.position)
-					_is_painting = hit and (_active_tool == ActiveTool.BRUSH or _active_tool == ActiveTool.ERASER)
-					_is_orbiting_touch = not hit
-					if hit and _active_tool == ActiveTool.BRUSH:
+					# Defer painting until drag or clean 1-finger release so 2-finger pan/zoom never draws a dot
+					_pending_tool_press = true
+					_pending_touch_pos = touch.position
+					_is_painting = false
+					_is_orbiting_touch = false
+					if _active_tool == ActiveTool.BRUSH:
 						_long_press_pos = touch.position
 						_long_press_timer.start()
 				else:
+					_pending_tool_press = false
 					_is_painting = false
 					_is_orbiting_touch = true
 			elif _touches.size() >= 2:
+				_had_multi_touch = true
+				_pending_tool_press = false
 				_long_press_timer.stop()
-				# Reject accidental 1-dot dab if 2nd finger landed within 120ms of 1st finger
-				if _is_painting and (now_ms - _first_touch_ms) < 120:
-					_is_painting = false
-					paint_canvas.end_stroke()
-					if paint_canvas.can_undo():
-						paint_canvas.undo()
-				else:
-					_is_painting = false
-					paint_canvas.end_stroke()
+				_is_painting = false
+				paint_canvas.end_stroke()
 				_is_orbiting_touch = false
 				_gesture_start_ms = now_ms
 				_gesture_max_move = 0.0
@@ -1085,6 +1167,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_touches.erase(touch.index)
 			_long_press_timer.stop()
 			if _touches.is_empty():
+				if _pending_tool_press and not _had_multi_touch:
+					_pending_tool_press = false
+					_handle_tool_press(_pending_touch_pos)
 				_is_painting = false
 				_is_orbiting_touch = false
 				paint_canvas.end_stroke()
@@ -1104,6 +1189,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_gesture_max_fingers = 0
 				_gesture_max_move = 0.0
 				_three_swipe_triggered = false
+				_had_multi_touch = false
 		return
 
 	if event is InputEventScreenDrag:
@@ -1121,7 +1207,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				var dy: float = drag.position.y - (_touch_start_pos[drag.index] as Vector2).y
 				if dy > 70.0:
 					_three_swipe_triggered = true
-					focus_btn.button_pressed = not focus_btn.button_pressed
+					_on_focus_toggled(not _is_ui_hidden)
 		elif _touches.size() == 2:
 			# 2-finger move = Pan, 2-finger pinch = Zoom
 			var pts := _touches.values()
@@ -1131,26 +1217,40 @@ func _unhandled_input(event: InputEvent) -> void:
 			var curr_dist := p0.distance_to(p1)
 
 			var delta_mid := curr_mid - _prev_two_mid
-			if delta_mid.length_squared() > 0.1:
-				orbit_camera.pan_by(delta_mid * 1.35)
-			if _prev_two_dist > 10.0 and curr_dist > 10.0:
-				orbit_camera.zoom_by(_prev_two_dist / curr_dist)
+			var mid_len := delta_mid.length()
+			if mid_len > 0.5 and mid_len < 120.0:
+				if mid_len > 40.0:
+					delta_mid = delta_mid * (40.0 / mid_len)
+				orbit_camera.pan_by(delta_mid, true)
+			if _prev_two_dist > 15.0 and curr_dist > 15.0 and absf(curr_dist - _prev_two_dist) > 1.2:
+				var smooth_ratio := clampf(lerpf(1.0, _prev_two_dist / curr_dist, 0.7), 0.90, 1.12)
+				orbit_camera.zoom_by(smooth_ratio)
 
 			_prev_two_mid = curr_mid
 			_prev_two_dist = curr_dist
-		elif _touches.size() == 1:
+		elif _touches.size() == 1 and not _had_multi_touch:
+			if _pending_tool_press and ((Time.get_ticks_msec() - _first_touch_ms) >= 130 or _gesture_max_move > 14.0):
+				_pending_tool_press = false
+				var hit := _handle_tool_press(_pending_touch_pos)
+				_is_painting = hit and (_active_tool == ActiveTool.BRUSH or _active_tool == ActiveTool.ERASER)
+				_is_orbiting_touch = not hit
 			if _is_painting:
 				paint_canvas.paint_at_screen_pos(camera, drag.position, true)
-			elif _is_orbiting_touch:
-				orbit_camera.orbit_by(drag.relative)
+			elif _is_orbiting_touch and (Time.get_ticks_msec() - _first_touch_ms) >= 130:
+				orbit_camera.orbit_by(drag.relative, true)
 		return
 
-	# Mouse input (Desktop)
+	# Mouse input (Desktop) — ignore touch-emulated mouse events on Android
+	if (event is InputEventMouseButton or event is InputEventMouseMotion) and event.device == InputEvent.DEVICE_ID_EMULATION:
+		return
 	if event is InputEventMouseButton:
 		match event.button_index:
 			MOUSE_BUTTON_LEFT:
 				_mouse_left_down = event.pressed
 				if event.pressed:
+					if sym_popover.visible or color_popover.visible:
+						sym_btn.button_pressed = false
+						color_dot_btn.button_pressed = false
 					if paint_canvas.has_selected_part() and paint_canvas.raycast_model(camera, event.position).is_empty():
 						paint_canvas.deselect_part()
 					if _tool_mode == ToolMode.PAINT:

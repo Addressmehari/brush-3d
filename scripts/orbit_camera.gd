@@ -9,8 +9,10 @@ signal camera_rotated(cam_basis: Basis)
 @export var distance: float = 3.6
 @export var min_distance: float = 1.1
 @export var max_distance: float = 10.0
-@export var orbit_sensitivity: float = 0.008
-@export var pan_sensitivity: float = 0.003
+@export var orbit_sensitivity: float = 0.0065
+@export var pan_sensitivity: float = 0.0022
+@export var touch_orbit_sensitivity: float = 0.0028
+@export var touch_pan_sensitivity: float = 0.00032
 
 var _yaw: float = 0.65
 var _pitch: float = 0.42
@@ -50,15 +52,17 @@ func _apply_transform(immediate: bool) -> void:
 		camera_rotated.emit(global_transform.basis)
 
 
-func orbit_by(delta: Vector2) -> void:
-	_target_yaw -= delta.x * orbit_sensitivity
-	_target_pitch = clampf(_target_pitch + delta.y * orbit_sensitivity, deg_to_rad(-88.0), deg_to_rad(88.0))
+func orbit_by(delta: Vector2, is_touch: bool = false) -> void:
+	var sens := touch_orbit_sensitivity if is_touch else orbit_sensitivity
+	_target_yaw -= delta.x * sens
+	_target_pitch = clampf(_target_pitch + delta.y * sens, deg_to_rad(-88.0), deg_to_rad(88.0))
 
 
-func pan_by(delta: Vector2) -> void:
+func pan_by(delta: Vector2, is_touch: bool = false) -> void:
 	var right := global_transform.basis.x
 	var up := global_transform.basis.y
-	var factor := distance * pan_sensitivity
+	var sens := touch_pan_sensitivity if is_touch else pan_sensitivity
+	var factor := distance * sens
 	_target_center += (-right * delta.x + up * delta.y) * factor
 
 
