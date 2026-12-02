@@ -90,6 +90,7 @@ var _sample_idx := 0
 
 # Input tracking
 var _touches: Dictionary = {} # touch_index -> Vector2
+var _touch_start_pos: Dictionary = {} # touch_index -> Vector2
 var _is_painting := false
 var _is_orbiting_touch := false
 var _mouse_left_down := false
@@ -97,8 +98,15 @@ var _mouse_orbit_from_bg := false
 var _mouse_right_down := false
 var _mouse_middle_down := false
 var _swatch_buttons: Array[Button] = []
-var _two_finger_tap_start_ms := 0
-var _two_finger_moved := false
+var _first_touch_ms := 0
+var _gesture_start_ms := 0
+var _gesture_max_fingers := 0
+var _gesture_max_move := 0.0
+var _prev_two_mid := Vector2.ZERO
+var _prev_two_dist := 0.0
+var _three_swipe_triggered := false
+var _long_press_timer: Timer
+var _long_press_pos := Vector2.ZERO
 
 
 func _ready() -> void:
@@ -128,6 +136,12 @@ func _ready() -> void:
 	_auto_save_timer.one_shot = true
 	_auto_save_timer.timeout.connect(_on_auto_save_timeout)
 	add_child(_auto_save_timer)
+
+	_long_press_timer = Timer.new()
+	_long_press_timer.wait_time = 0.45
+	_long_press_timer.one_shot = true
+	_long_press_timer.timeout.connect(_on_long_press_timeout)
+	add_child(_long_press_timer)
 
 	# Wire ProjectsHome buttons
 	home_import_btn.pressed.connect(_on_import_pressed)
@@ -756,6 +770,21 @@ func _handle_tool_press(screen_pos: Vector2) -> bool:
 			return paint_canvas.paint_at_screen_pos(camera, screen_pos, false)
 
 
+func _on_long_press_timeout() -> void:
+	if _touches.size() != 1 or projects_home.visible or _tool_mode != ToolMode.PAINT:
+		return
+	var res := paint_canvas.pick_color_at_screen_pos(camera, _long_press_pos)
+	if res["ok"]:
+		if _is_painting:
+			_is_painting = false
+			paint_canvas.end_stroke()
+			if paint_canvas.can_undo():
+				paint_canvas.undo()
+		_select_color(res["color"], -1)
+		_set_active_tool(ActiveTool.BRUSH)
+		status_label.text = "%s • Picked Color" % _active_project_name
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if projects_home.visible:
 		return
@@ -774,56 +803,102 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	# Touch input (Android & touchscreens)
 	if event is InputEventScreenTouch:
-		if event.pressed:
-			_touches[event.index] = event.position
+		var touch := event as InputEventScreenTouch
+		if touch.pressed:
+			_touches[touch.index] = touch.position
+			_touch_start_pos[touch.index] = touch.position
+			var now_ms := Time.get_ticks_msec()
+			_gesture_max_fingers = maxi(_gesture_max_fingers, _touches.size())
+
 			if _touches.size() == 1:
+				_first_touch_ms = now_ms
+				_gesture_start_ms = now_ms
+				_gesture_max_move = 0.0
+				_three_swipe_triggered = false
+
 				if _tool_mode == ToolMode.PAINT:
-					var hit := _handle_tool_press(event.position)
+					var hit := _handle_tool_press(touch.position)
 					_is_painting = hit and (_active_tool == ActiveTool.BRUSH or _active_tool == ActiveTool.ERASER)
 					_is_orbiting_touch = not hit
+					if hit and _active_tool == ActiveTool.BRUSH:
+						_long_press_pos = touch.position
+						_long_press_timer.start()
 				else:
 					_is_painting = false
 					_is_orbiting_touch = true
 			elif _touches.size() >= 2:
-				# Multi-touch cancels painting and switches to pinch-zoom / orbit
-				_is_painting = false
+				_long_press_timer.stop()
+				# Reject accidental 1-dot dab if 2nd finger landed within 120ms of 1st finger
+				if _is_painting and (now_ms - _first_touch_ms) < 120:
+					_is_painting = false
+					paint_canvas.end_stroke()
+					if paint_canvas.can_undo():
+						paint_canvas.undo()
+				else:
+					_is_painting = false
+					paint_canvas.end_stroke()
 				_is_orbiting_touch = false
-				paint_canvas.end_stroke()
+				_gesture_start_ms = now_ms
+				_gesture_max_move = 0.0
+
 				if _touches.size() == 2:
-					_two_finger_tap_start_ms = Time.get_ticks_msec()
-					_two_finger_moved = false
+					var pts := _touches.values()
+					_prev_two_mid = ((pts[0] as Vector2) + (pts[1] as Vector2)) * 0.5
+					_prev_two_dist = (pts[0] as Vector2).distance_to(pts[1] as Vector2)
 		else:
-			_touches.erase(event.index)
+			_touches.erase(touch.index)
+			_long_press_timer.stop()
 			if _touches.is_empty():
 				_is_painting = false
 				_is_orbiting_touch = false
 				paint_canvas.end_stroke()
-				if _two_finger_tap_start_ms > 0 and not _two_finger_moved:
-					if (Time.get_ticks_msec() - _two_finger_tap_start_ms) < 320:
-						paint_canvas.undo()
-				_two_finger_tap_start_ms = 0
-				_two_finger_moved = false
+
+				var elapsed := Time.get_ticks_msec() - _gesture_start_ms
+				if _gesture_max_fingers == 2 and _gesture_max_move < 14.0 and elapsed < 320:
+					if paint_canvas.undo():
+						status_label.text = "%s • Undo" % _active_project_name
+				elif _gesture_max_fingers == 3 and _gesture_max_move < 16.0 and elapsed < 350:
+					if paint_canvas.redo():
+						status_label.text = "%s • Redo" % _active_project_name
+
+				_touch_start_pos.clear()
+				_gesture_max_fingers = 0
+				_gesture_max_move = 0.0
+				_three_swipe_triggered = false
 		return
 
 	if event is InputEventScreenDrag:
 		var drag := event as InputEventScreenDrag
-		var prev_pos: Vector2 = _touches.get(drag.index, drag.position)
 		_touches[drag.index] = drag.position
+		if _touch_start_pos.has(drag.index):
+			var dist_from_start: float = drag.position.distance_to(_touch_start_pos[drag.index])
+			_gesture_max_move = maxf(_gesture_max_move, dist_from_start)
+			if dist_from_start > 10.0:
+				_long_press_timer.stop()
 
-		if _touches.size() >= 2:
-			if drag.relative.length() > 4.0:
-				_two_finger_moved = true
-			# 2-finger pinch zoom & orbit
-			var keys := _touches.keys()
-			var other_idx: int = keys[0] if keys[1] == drag.index else keys[1]
-			var other_pos: Vector2 = _touches[other_idx]
+		if _touches.size() == 3 and not _three_swipe_triggered:
+			# 3-finger swipe down toggles Hide/Show UI
+			if _touch_start_pos.has(drag.index):
+				var dy: float = drag.position.y - (_touch_start_pos[drag.index] as Vector2).y
+				if dy > 70.0:
+					_three_swipe_triggered = true
+					focus_btn.button_pressed = not focus_btn.button_pressed
+		elif _touches.size() == 2:
+			# 2-finger move = Pan, 2-finger pinch = Zoom
+			var pts := _touches.values()
+			var p0: Vector2 = pts[0]
+			var p1: Vector2 = pts[1]
+			var curr_mid := (p0 + p1) * 0.5
+			var curr_dist := p0.distance_to(p1)
 
-			var prev_dist: float = prev_pos.distance_to(other_pos)
-			var curr_dist: float = drag.position.distance_to(other_pos)
-			if prev_dist > 5.0 and curr_dist > 5.0:
-				orbit_camera.zoom_by(prev_dist / curr_dist)
+			var delta_mid := curr_mid - _prev_two_mid
+			if delta_mid.length_squared() > 0.1:
+				orbit_camera.pan_by(delta_mid * 1.35)
+			if _prev_two_dist > 10.0 and curr_dist > 10.0:
+				orbit_camera.zoom_by(_prev_two_dist / curr_dist)
 
-			orbit_camera.orbit_by(drag.relative * 0.5)
+			_prev_two_mid = curr_mid
+			_prev_two_dist = curr_dist
 		elif _touches.size() == 1:
 			if _is_painting:
 				paint_canvas.paint_at_screen_pos(camera, drag.position, true)
