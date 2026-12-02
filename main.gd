@@ -83,6 +83,7 @@ const PALETTE_COLORS: Array[Color] = [
 @onready var scale_option: OptionButton = $UI/ExportModal/VBox/ScaleOption
 @onready var include_hidden_check: CheckButton = $UI/ExportModal/VBox/IncludeHiddenCheck
 @onready var cancel_export_btn: Button = $UI/ExportModal/VBox/BtnRow/CancelExportBtn
+@onready var quick_export_btn: Button = $UI/ExportModal/VBox/BtnRow/QuickExportBtn
 @onready var confirm_export_btn: Button = $UI/ExportModal/VBox/BtnRow/ConfirmExportBtn
 
 @onready var inspector_panel: PanelContainer = $UI/InspectorPanel
@@ -194,11 +195,12 @@ func _ready() -> void:
 	scale_option.add_item("10.0x", 3)
 	scale_option.select(1)
 	cancel_export_btn.pressed.connect(func(): export_modal.visible = false)
+	quick_export_btn.pressed.connect(_on_quick_export_pressed)
 	confirm_export_btn.pressed.connect(_on_confirm_export_pressed)
-	_style_mirror_axis_btn(confirm_export_btn, Color(0.24, 0.55, 0.98))
-	var exp_sb := confirm_export_btn.get_theme_stylebox("pressed") as StyleBoxFlat
+	_style_mirror_axis_btn(quick_export_btn, Color(0.24, 0.55, 0.98))
+	var exp_sb := quick_export_btn.get_theme_stylebox("pressed") as StyleBoxFlat
 	if exp_sb:
-		confirm_export_btn.add_theme_stylebox_override("normal", exp_sb)
+		quick_export_btn.add_theme_stylebox_override("normal", exp_sb)
 	paint_canvas.history_changed.connect(_on_history_changed)
 	paint_canvas.parts_changed.connect(_refresh_parts_inspector)
 	get_viewport().size_changed.connect(_update_responsive_layout)
@@ -904,6 +906,47 @@ func _on_export_pressed() -> void:
 	_fade_in_control(export_modal, 0.14)
 
 
+func _on_quick_export_pressed() -> void:
+	if _current_model == null:
+		return
+	export_modal.visible = false
+	var fmt_id := format_option.get_selected_id()
+	var base_name: String = (_active_project_name if not _active_project_name.is_empty() else "painted_model").validate_filename()
+	if base_name.is_empty():
+		base_name = "painted_model"
+	var stamp: String = Time.get_datetime_string_from_system(false, true).replace(":", "-").replace(" ", "_")
+	var ext := ".gltf" if fmt_id == 1 else (".png" if fmt_id == 2 else ".glb")
+	var export_dir := _get_quick_export_dir()
+	var target_path := export_dir.path_join("%s_%s%s" % [base_name, stamp, ext])
+	_export_to_path(target_path, true)
+
+
+func _get_quick_export_dir() -> String:
+	var downloads_dir := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
+	if not downloads_dir.is_empty():
+		var candidate := downloads_dir.path_join("brush3D")
+		if DirAccess.make_dir_recursive_absolute(candidate) == OK:
+			var probe_path := candidate.path_join(".write_test")
+			var probe := FileAccess.open(probe_path, FileAccess.WRITE)
+			if probe != null:
+				probe.close()
+				DirAccess.remove_absolute(probe_path)
+				return candidate
+	var fallback := "user://exports"
+	DirAccess.make_dir_recursive_absolute(fallback)
+	return fallback
+
+
+func _show_export_notice(title_text: String, body_text: String) -> void:
+	var dlg := AcceptDialog.new()
+	dlg.title = title_text
+	dlg.dialog_text = body_text
+	add_child(dlg)
+	dlg.confirmed.connect(dlg.queue_free)
+	dlg.canceled.connect(dlg.queue_free)
+	dlg.popup_centered()
+
+
 func _on_confirm_export_pressed() -> void:
 	export_modal.visible = false
 	var fmt_id := format_option.get_selected_id()
@@ -922,8 +965,13 @@ func _on_confirm_export_pressed() -> void:
 
 
 func _on_export_file_selected(path: String) -> void:
+	_export_to_path(path, false)
+
+
+func _export_to_path(path: String, show_popup: bool) -> void:
 	if _current_model == null:
 		return
+	var is_content_uri: bool = path.begins_with("content://")
 	if include_hidden_check.button_pressed:
 		paint_canvas.show_all_parts()
 
@@ -933,19 +981,46 @@ func _on_export_file_selected(path: String) -> void:
 		if imgs.is_empty():
 			status_label.text = "No textures to export"
 			return
+		if is_content_uri:
+			var png_bytes: PackedByteArray = imgs[0].save_png_to_buffer()
+			if png_bytes.is_empty():
+				status_label.text = "PNG encode failed"
+				return
+			var f := FileAccess.open(path, FileAccess.WRITE)
+			if f == null:
+				status_label.text = "PNG save failed (%d)" % FileAccess.get_open_error()
+				return
+			f.store_buffer(png_bytes)
+			f.close()
+			status_label.text = "Exported PNG" if imgs.size() == 1 else ("Exported texture 1/%d (use Quick Save for all)" % imgs.size())
+			return
+
 		var base_path := path.get_basename()
 		for i in range(imgs.size()):
 			var out_png := (base_path + ".png") if imgs.size() == 1 else ("%s_%d.png" % [base_path, i])
-			var err := imgs[i].save_png(out_png)
-			if err != OK:
-				status_label.text = "PNG save failed (%d)" % err
+			var png_bytes: PackedByteArray = imgs[i].save_png_to_buffer()
+			if png_bytes.is_empty():
+				status_label.text = "PNG encode failed"
 				return
+			var f := FileAccess.open(out_png, FileAccess.WRITE)
+			if f == null:
+				status_label.text = "PNG save failed (%d)" % FileAccess.get_open_error()
+				return
+			f.store_buffer(png_bytes)
+			f.close()
 		status_label.text = "Exported %d PNG(s)" % imgs.size()
+		if show_popup:
+			_show_export_notice("Export Complete", "Saved %d PNG(s) to:\n%s" % [imgs.size(), ProjectSettings.globalize_path(path.get_base_dir())])
+		return
+
+	if fmt_id == 1 and is_content_uri:
+		status_label.text = "Use GLB or Quick Save for Android"
+		_show_export_notice("Export Notice", "glTF (.gltf) writes separate files and cannot use Android's single-file picker.\n\nPlease use GLB (.glb) or tap Quick Save.")
 		return
 
 	var ext := ".gltf" if fmt_id == 1 else ".glb"
-	var out_path := path if path.to_lower().ends_with(ext) else (path + ext)
-	status_label.text = "Exporting %s..." % out_path.get_file()
+	var out_path := path if (is_content_uri or path.to_lower().ends_with(ext)) else (path + ext)
+	status_label.text = "Exporting..." if is_content_uri else ("Exporting %s..." % out_path.get_file())
 
 	var scale_factors := [0.5, 1.0, 2.0, 10.0]
 	var s_idx := clampi(scale_option.selected, 0, scale_factors.size() - 1)
@@ -962,14 +1037,37 @@ func _on_export_file_selected(path: String) -> void:
 
 	if err != OK:
 		status_label.text = "Export failed (error %d)" % err
+		if show_popup:
+			_show_export_notice("Export Failed", "Could not build glTF scene (error %d)." % err)
 		return
 
-	var write_err := gltf.write_to_filesystem(state, out_path)
-	if write_err != OK:
-		status_label.text = "Save failed (error %d)" % write_err
-		return
+	if fmt_id == 1:
+		var write_err := gltf.write_to_filesystem(state, out_path)
+		if write_err != OK:
+			status_label.text = "Save failed (error %d)" % write_err
+			if show_popup:
+				_show_export_notice("Export Failed", "Could not save file (error %d)." % write_err)
+			return
+	else:
+		var glb_bytes: PackedByteArray = gltf.generate_buffer(state)
+		if glb_bytes.is_empty():
+			status_label.text = "GLB encode failed"
+			if show_popup:
+				_show_export_notice("Export Failed", "GLB buffer generation returned empty.")
+			return
+		var f := FileAccess.open(out_path, FileAccess.WRITE)
+		if f == null:
+			var open_err := FileAccess.get_open_error()
+			status_label.text = "Save failed (error %d)" % open_err
+			if show_popup:
+				_show_export_notice("Export Failed", "Could not open output file (error %d)." % open_err)
+			return
+		f.store_buffer(glb_bytes)
+		f.close()
 
-	status_label.text = "Exported: %s" % out_path.get_file()
+	status_label.text = "Exported!" if is_content_uri else ("Exported: %s" % out_path.get_file())
+	if show_popup:
+		_show_export_notice("Export Complete", "Saved to:\n%s" % ProjectSettings.globalize_path(out_path))
 
 
 func _strip_paint_colliders(node: Node) -> void:
