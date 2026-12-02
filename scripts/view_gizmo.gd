@@ -19,8 +19,9 @@ func _ready() -> void:
 	_subviewport = SubViewport.new()
 	_subviewport.own_world_3d = true
 	_subviewport.transparent_bg = true
-	_subviewport.msaa_3d = Viewport.MSAA_4X
-	_subviewport.size = Vector2i(140, 140)
+	_subviewport.msaa_3d = Viewport.MSAA_DISABLED if OS.has_feature("mobile") else Viewport.MSAA_2X
+	_subviewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_subviewport.size = Vector2i(132, 132)
 	add_child(_subviewport)
 
 	_gizmo_camera = Camera3D.new()
@@ -122,6 +123,8 @@ func _build_gizmo_geometry() -> void:
 func sync_camera_basis(cam_basis: Basis) -> void:
 	if _pivot:
 		_pivot.basis = cam_basis.inverse()
+	if _subviewport:
+		_subviewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _gui_input(event: InputEvent) -> void:

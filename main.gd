@@ -135,7 +135,7 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_update_responsive_layout)
 
 	_auto_save_timer = Timer.new()
-	_auto_save_timer.wait_time = 2.5
+	_auto_save_timer.wait_time = 4.0 if (OS.has_feature("mobile") or OS.has_feature("android")) else 2.5
 	_auto_save_timer.one_shot = true
 	_auto_save_timer.timeout.connect(_on_auto_save_timeout)
 	add_child(_auto_save_timer)
@@ -1174,7 +1174,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventMouseMotion:
-		if _mouse_right_down or _mouse_middle_down:
+		if _mouse_right_down:
+			orbit_camera.pan_by(event.relative)
+		elif _mouse_middle_down:
 			if Input.is_key_pressed(KEY_SHIFT):
 				orbit_camera.pan_by(event.relative)
 			else:

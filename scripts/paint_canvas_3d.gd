@@ -10,11 +10,12 @@ signal history_changed
 signal parts_changed
 signal part_selected(target_idx: int, part_idx: int)
 
-const TEX_SIZE := 1024
 const GRID_CELL_SIZE := 0.22
-const MAX_UNDO_STEPS := 15
 const DEFAULT_BASE_COLOR := Color(0.92, 0.92, 0.94, 1.0)
 const FILL_COLOR_TOLERANCE := 0.22
+
+var TEX_SIZE: int = 512 if (OS.has_feature("mobile") or OS.has_feature("android")) else 1024
+var MAX_UNDO_STEPS: int = 10 if (OS.has_feature("mobile") or OS.has_feature("android")) else 15
 
 @export var brush_radius: float = 0.12
 @export var brush_color: Color = Color(0.92, 0.25, 0.25, 1.0)
@@ -516,7 +517,8 @@ func paint_at_screen_pos(camera: Camera3D, screen_pos: Vector2, is_continuation:
 		var curve_len := start_p.distance_to(_last_hit_pos) + _last_hit_pos.distance_to(mid)
 		var step := maxf(brush_radius * 0.36, 0.016)
 		if curve_len > step:
-			var steps := mini(int(ceil(curve_len / step)), 10)
+			var max_steps := 6 if (OS.has_feature("mobile") or OS.has_feature("android")) else 10
+			var steps := mini(int(ceil(curve_len / step)), max_steps)
 			for s in range(1, steps + 1):
 				var t := float(s) / float(steps)
 				var omt := 1.0 - t
@@ -662,10 +664,12 @@ func _paint_triangle(img: Image, base_img: Image, tri: Dictionary, center: Vecto
 			var alpha := clampf(t * inv_soft, 0.0, 1.0)
 			alpha = alpha * alpha * (3.0 - 2.0 * alpha) * brush_a
 
-			var existing := img.get_pixel(px, py)
-			var dst_col := base_img.get_pixel(px, py) if erase_mode else target_rgb
-			var blended := existing.lerp(dst_col, alpha)
-			img.set_pixel(px, py, blended)
+			if alpha >= 0.99 and not erase_mode:
+				img.set_pixel(px, py, target_rgb)
+			else:
+				var existing := img.get_pixel(px, py)
+				var dst_col := base_img.get_pixel(px, py) if erase_mode else target_rgb
+				img.set_pixel(px, py, existing.lerp(dst_col, alpha))
 			changed = true
 
 	return changed
