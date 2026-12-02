@@ -320,6 +320,12 @@ static func ensure_uvs_on_mesh(mesh: Mesh, force_atlas: bool = false, tex_size: 
 
 
 static func _mesh_needs_atlas_uvs(mesh: Mesh) -> bool:
+	const OCC_RES := 256
+	var occ := PackedInt32Array()
+	occ.resize(OCC_RES * OCC_RES)
+	occ.fill(-1)
+	var global_tri := 0
+
 	for surf_idx in range(mesh.get_surface_count()):
 		var arrays := mesh.surface_get_arrays(surf_idx)
 		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -349,14 +355,73 @@ static func _mesh_needs_atlas_uvs(mesh: Mesh) -> bool:
 			# Check degenerate/zero-area UVs (common on extruded surfaces!)
 			var d0 := uv1 - uv0
 			var d1 := uv2 - uv0
-			if absf(d0.x * d1.y - d1.x * d0.y) < 1e-7:
+			var denom := d0.x * d1.y - d1.x * d0.y
+			if absf(denom) < 1e-7:
 				return true
+
+			# Check extreme UV stretching (causes long needle streaks along cylinders/bevels)
+			var e0 := verts[i0].distance_to(verts[i1])
+			var e1 := verts[i1].distance_to(verts[i2])
+			var e2 := verts[i2].distance_to(verts[i0])
+			if e0 > 1e-4 and e1 > 1e-4 and e2 > 1e-4:
+				var r0 := uv0.distance_to(uv1) / e0
+				var r1 := uv1.distance_to(uv2) / e1
+				var r2 := uv2.distance_to(uv0) / e2
+				var r_max := maxf(r0, maxf(r1, r2))
+				var r_min := minf(r0, minf(r1, r2))
+				if r_min <= 1e-6 or (r_max / r_min) > 8.0:
+					return true
+
+			# Check overlapping UVs on an occupancy grid
+			var inv_denom := 1.0 / denom
+			var min_u := clampf(minf(uv0.x, minf(uv1.x, uv2.x)), 0.0, 1.0)
+			var max_u := clampf(maxf(uv0.x, maxf(uv1.x, uv2.x)), 0.0, 1.0)
+			var min_v := clampf(minf(uv0.y, minf(uv1.y, uv2.y)), 0.0, 1.0)
+			var max_v := clampf(maxf(uv0.y, maxf(uv1.y, uv2.y)), 0.0, 1.0)
+
+			var gx_min := clampi(int(floor(min_u * float(OCC_RES))), 0, OCC_RES - 1)
+			var gx_max := clampi(int(floor(max_u * float(OCC_RES))), 0, OCC_RES - 1)
+			var gy_min := clampi(int(floor(min_v * float(OCC_RES))), 0, OCC_RES - 1)
+			var gy_max := clampi(int(floor(max_v * float(OCC_RES))), 0, OCC_RES - 1)
+
+			var c_uv := (uv0 + uv1 + uv2) / 3.0
+			var cx := clampi(int(floor(c_uv.x * float(OCC_RES))), 0, OCC_RES - 1)
+			var cy := clampi(int(floor(c_uv.y * float(OCC_RES))), 0, OCC_RES - 1)
+			var c_idx := cy * OCC_RES + cx
+			if occ[c_idx] != -1 and occ[c_idx] != global_tri:
+				return true
+
+			for gy in range(gy_min, gy_max + 1):
+				var v_coord := (float(gy) + 0.5) / float(OCC_RES)
+				var row_off := gy * OCC_RES
+				for gx in range(gx_min, gx_max + 1):
+					var u_coord := (float(gx) + 0.5) / float(OCC_RES)
+					var d2 := Vector2(u_coord, v_coord) - uv0
+					var w1 := (d2.x * d1.y - d1.x * d2.y) * inv_denom
+					var w2 := (d0.x * d2.y - d2.x * d0.y) * inv_denom
+					var w0 := 1.0 - w1 - w2
+					if w0 > 0.02 and w1 > 0.02 and w2 > 0.02:
+						var cell_idx := row_off + gx
+						if occ[cell_idx] != -1 and occ[cell_idx] != global_tri:
+							return true
+						occ[cell_idx] = global_tri
+
+			if occ[c_idx] == -1:
+				occ[c_idx] = global_tri
+			global_tri += 1
 
 	return false
 
 
 static func _build_non_overlapping_atlas_mesh(mesh: Mesh, tex_size: int = 512) -> ArrayMesh:
 	var new_mesh := ArrayMesh.new()
+	var surf_records: Array[Dictionary] = []
+	var all_p0: Array[Vector2] = []
+	var all_p1: Array[Vector2] = []
+	var all_p2: Array[Vector2] = []
+	var all_sizes: Array[Vector2] = []
+	var total_area := 0.0
+
 	for surf_idx in range(mesh.get_surface_count()):
 		var arrays := mesh.surface_get_arrays(surf_idx)
 		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -366,33 +431,17 @@ static func _build_non_overlapping_atlas_mesh(mesh: Mesh, tex_size: int = 512) -
 		if verts.is_empty():
 			continue
 
-		var out_verts := PackedVector3Array()
-		var out_normals := PackedVector3Array()
-		var out_uvs := PackedVector2Array()
-
 		var tri_count: int = (indices.size() / 3) if (indices != null and indices.size() > 0) else (verts.size() / 3)
 		if tri_count <= 0:
 			continue
 
+		var out_verts := PackedVector3Array()
+		var out_normals := PackedVector3Array()
 		out_verts.resize(tri_count * 3)
 		out_normals.resize(tri_count * 3)
-		out_uvs.resize(tri_count * 3)
 
-		var tri_p0: Array[Vector2] = []
-		var tri_p1: Array[Vector2] = []
-		var tri_p2: Array[Vector2] = []
-		var tri_sizes: Array[Vector2] = []
-		tri_p0.resize(tri_count)
-		tri_p1.resize(tri_count)
-		tri_p2.resize(tri_count)
-		tri_sizes.resize(tri_count)
-
-		var total_area := 0.0
-		var order: Array[int] = []
-		order.resize(tri_count)
-
+		var start_tri := all_p0.size()
 		for t in range(tri_count):
-			order[t] = t
 			var i0: int = indices[t * 3] if (indices != null and indices.size() > 0) else (t * 3)
 			var i1: int = indices[t * 3 + 1] if (indices != null and indices.size() > 0) else (t * 3 + 1)
 			var i2: int = indices[t * 3 + 2] if (indices != null and indices.size() > 0) else (t * 3 + 2)
@@ -430,85 +479,240 @@ static func _build_non_overlapping_atlas_mesh(mesh: Mesh, tex_size: int = 512) -
 				p1 = Vector2(v1.x, v1.y)
 				p2 = Vector2(v2.x, v2.y)
 
-			var min_p := Vector2(minf(p0.x, minf(p1.x, p2.x)), minf(p0.y, minf(p1.y, p2.y)))
-			var max_p := Vector2(maxf(p0.x, maxf(p1.x, p2.x)), maxf(p0.y, maxf(p1.y, p2.y)))
+			# Align triangle's longest edge with X-axis so diagonal strips don't waste bounding-box area
+			var e01 := p1 - p0
+			var e12 := p2 - p1
+			var e20 := p0 - p2
+			var l01 := e01.length_squared()
+			var l12 := e12.length_squared()
+			var l20 := e20.length_squared()
+			var axis_x := e01
+			if l12 >= l01 and l12 >= l20:
+				axis_x = e12
+			elif l20 >= l01 and l20 >= l12:
+				axis_x = e20
+			if axis_x.length_squared() > 1e-10:
+				axis_x = axis_x.normalized()
+			else:
+				axis_x = Vector2.RIGHT
+			var axis_y := Vector2(-axis_x.y, axis_x.x)
+
+			var rp0 := Vector2(p0.dot(axis_x), p0.dot(axis_y))
+			var rp1 := Vector2(p1.dot(axis_x), p1.dot(axis_y))
+			var rp2 := Vector2(p2.dot(axis_x), p2.dot(axis_y))
+
+			var min_p := Vector2(minf(rp0.x, minf(rp1.x, rp2.x)), minf(rp0.y, minf(rp1.y, rp2.y)))
+			var max_p := Vector2(maxf(rp0.x, maxf(rp1.x, rp2.x)), maxf(rp0.y, maxf(rp1.y, rp2.y)))
+			var lp0 := rp0 - min_p
+			var lp1 := rp1 - min_p
+			var lp2 := rp2 - min_p
 			var sz := (max_p - min_p).max(Vector2(0.002, 0.002))
 
-			tri_p0[t] = p0 - min_p
-			tri_p1[t] = p1 - min_p
-			tri_p2[t] = p2 - min_p
-			tri_sizes[t] = sz
+			all_p0.append(lp0)
+			all_p1.append(lp1)
+			all_p2.append(lp2)
+			all_sizes.append(sz)
 			total_area += sz.x * sz.y
 
-		# Sort tallest triangles first for tight shelf packing
-		order.sort_custom(func(a: int, b: int) -> bool:
-			return tri_sizes[a].y > tri_sizes[b].y
-		)
+		surf_records.append({
+			"surf_idx": surf_idx,
+			"mat": mesh.surface_get_material(surf_idx),
+			"verts": out_verts,
+			"normals": out_normals,
+			"start_tri": start_tri,
+			"tri_count": tri_count,
+		})
 
-		var pad := maxf(0.0028, 2.2 / float(maxi(tex_size, 128)))
-		var uv_scale := sqrt(0.62 / maxf(total_area, 1e-6))
-		var packed := false
-		for _attempt in range(6):
-			var cur_x := pad
-			var cur_y := pad
-			var shelf_h := 0.0
-			var overflow := false
+	var total_tris := all_p0.size()
+	if total_tris == 0:
+		return new_mesh
 
-			for t in order:
-				var sz: Vector2 = tri_sizes[t] * uv_scale
-				var w := sz.x
-				var h := sz.y
-				if w > 1.0 - pad * 2.0:
-					overflow = true
-					break
-				if cur_x + w + pad > 1.0:
-					cur_x = pad
-					cur_y += shelf_h + pad
-					shelf_h = 0.0
-				if cur_y + h + pad > 1.0:
-					overflow = true
-					break
+	var all_uvs := PackedVector2Array()
+	all_uvs.resize(total_tris * 3)
 
-				var base := t * 3
-				var origin := Vector2(cur_x, cur_y)
-				out_uvs[base] = origin + tri_p0[t] * uv_scale
-				out_uvs[base + 1] = origin + tri_p1[t] * uv_scale
-				out_uvs[base + 2] = origin + tri_p2[t] * uv_scale
+	var order: Array[int] = []
+	order.resize(total_tris)
+	for t in range(total_tris):
+		order[t] = t
 
-				cur_x += w + pad
-				shelf_h = maxf(shelf_h, h)
+	# Sort tallest triangles first for tight shelf packing
+	order.sort_custom(func(a: int, b: int) -> bool:
+		return all_sizes[a].y > all_sizes[b].y
+	)
 
-			if not overflow:
-				packed = true
+	var pad := maxf(0.002, 2.4 / float(maxi(tex_size, 128)))
+	var max_w := 0.001
+	var max_h := 0.001
+	for sz in all_sizes:
+		max_w = maxf(max_w, sz.x)
+		max_h = maxf(max_h, sz.y)
+	var usable_span := maxf(1.0 - pad * 2.0, 0.1)
+	var uv_scale := minf(sqrt(0.68 / maxf(total_area, 1e-6)), minf(usable_span / max_w, usable_span / max_h))
+	var packed := false
+	for attempt in range(36):
+		var cur_pad := pad if attempt < 18 else maxf(0.0015, 1.8 / float(maxi(tex_size, 128)))
+		var cur_x := cur_pad
+		var cur_y := cur_pad
+		var shelf_h := 0.0
+		var overflow := false
+
+		for t in order:
+			var sz: Vector2 = all_sizes[t] * uv_scale
+			var w := sz.x
+			var h := sz.y
+			if w > 1.0 - cur_pad * 2.0:
+				overflow = true
 				break
-			uv_scale *= 0.84
+			if cur_x + w + cur_pad > 1.0:
+				cur_x = cur_pad
+				cur_y += shelf_h + cur_pad
+				shelf_h = 0.0
+			if cur_y + h + cur_pad > 1.0:
+				overflow = true
+				break
 
-		# Fallback uniform grid if an extreme mesh still overflowed
-		if not packed:
-			var grid_side := maxi(1, ceili(sqrt(float(tri_count))))
-			var cell_size := 1.0 / float(grid_side)
-			var c_pad := clampf(cell_size * 0.08, 0.0015, cell_size * 0.14)
-			var usable := maxf(cell_size - c_pad * 2.0, 0.0001)
-			for t in range(tri_count):
-				var cx := t % grid_side
-				var cy := t / grid_side
-				var origin := Vector2(float(cx) * cell_size + c_pad, float(cy) * cell_size + c_pad)
-				var sz: Vector2 = tri_sizes[t]
-				var s := usable / maxf(sz.x, sz.y)
-				var base := t * 3
-				out_uvs[base] = origin + tri_p0[t] * s
-				out_uvs[base + 1] = origin + tri_p1[t] * s
-				out_uvs[base + 2] = origin + tri_p2[t] * s
+			var base := t * 3
+			var origin := Vector2(cur_x, cur_y)
+			all_uvs[base] = origin + all_p0[t] * uv_scale
+			all_uvs[base + 1] = origin + all_p1[t] * uv_scale
+			all_uvs[base + 2] = origin + all_p2[t] * uv_scale
+
+			cur_x += w + cur_pad
+			shelf_h = maxf(shelf_h, h)
+
+		if not overflow:
+			packed = true
+			break
+		uv_scale *= 0.85
+
+	# Fallback uniform grid if an extreme mesh still overflowed
+	if not packed:
+		var grid_side := maxi(1, ceili(sqrt(float(total_tris))))
+		var cell_size := 1.0 / float(grid_side)
+		var min_pad := minf(cell_size * 0.25, 1.8 / float(maxi(tex_size, 128)))
+		var c_pad := clampf(cell_size * 0.12, min_pad, cell_size * 0.25)
+		var usable := maxf(cell_size - c_pad * 2.0, 0.0001)
+		for t in range(total_tris):
+			var cx := t % grid_side
+			var cy := t / grid_side
+			var origin := Vector2(float(cx) * cell_size + c_pad, float(cy) * cell_size + c_pad)
+			var sz: Vector2 = all_sizes[t]
+			var s := usable / maxf(sz.x, sz.y)
+			var base := t * 3
+			all_uvs[base] = origin + all_p0[t] * s
+			all_uvs[base + 1] = origin + all_p1[t] * s
+			all_uvs[base + 2] = origin + all_p2[t] * s
+
+	for rec in surf_records:
+		var start_tri: int = rec["start_tri"]
+		var tri_count: int = rec["tri_count"]
+		var surf_uvs := PackedVector2Array()
+		surf_uvs.resize(tri_count * 3)
+		var base_src := start_tri * 3
+		for i in range(tri_count * 3):
+			surf_uvs[i] = all_uvs[base_src + i]
 
 		var new_arrays := []
 		new_arrays.resize(Mesh.ARRAY_MAX)
-		new_arrays[Mesh.ARRAY_VERTEX] = out_verts
-		new_arrays[Mesh.ARRAY_NORMAL] = out_normals
-		new_arrays[Mesh.ARRAY_TEX_UV] = out_uvs
+		new_arrays[Mesh.ARRAY_VERTEX] = rec["verts"]
+		new_arrays[Mesh.ARRAY_NORMAL] = rec["normals"]
+		new_arrays[Mesh.ARRAY_TEX_UV] = surf_uvs
 
-		var mat := mesh.surface_get_material(surf_idx)
+		var mat = rec["mat"]
+		var added_idx := new_mesh.get_surface_count()
 		new_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, new_arrays)
 		if mat != null:
-			new_mesh.surface_set_material(surf_idx, mat)
+			new_mesh.surface_set_material(added_idx, mat)
 
 	return new_mesh
+
+
+static func bake_texture_to_atlas(old_mesh: Mesh, new_mesh: Mesh, src_img: Image, tex_size: int) -> Image:
+	var dst_img := Image.create(tex_size, tex_size, false, Image.FORMAT_RGBA8)
+	dst_img.fill(Color(0.92, 0.92, 0.94, 1.0))
+	if old_mesh == null or new_mesh == null or src_img == null or src_img.is_empty():
+		return dst_img
+
+	var src_w := src_img.get_width()
+	var src_h := src_img.get_height()
+	var inv_tex := 1.0 / float(tex_size)
+
+	var new_surf := 0
+	for surf_idx in range(old_mesh.get_surface_count()):
+		var old_arrays := old_mesh.surface_get_arrays(surf_idx)
+		var old_verts: PackedVector3Array = old_arrays[Mesh.ARRAY_VERTEX]
+		if old_verts.is_empty():
+			continue
+		if new_surf >= new_mesh.get_surface_count():
+			break
+
+		var old_uvs = old_arrays[Mesh.ARRAY_TEX_UV]
+		if old_uvs == null or (old_uvs as PackedVector2Array).is_empty():
+			new_surf += 1
+			continue
+
+		var old_uv_arr: PackedVector2Array = old_uvs
+		var old_indices = old_arrays[Mesh.ARRAY_INDEX]
+		var new_arrays := new_mesh.surface_get_arrays(new_surf)
+		var new_uv_arr: PackedVector2Array = new_arrays[Mesh.ARRAY_TEX_UV]
+		new_surf += 1
+
+		var tri_count: int = (old_indices.size() / 3) if (old_indices != null and old_indices.size() > 0) else (old_verts.size() / 3)
+		for t in range(tri_count):
+			var i0: int = old_indices[t * 3] if (old_indices != null and old_indices.size() > 0) else (t * 3)
+			var i1: int = old_indices[t * 3 + 1] if (old_indices != null and old_indices.size() > 0) else (t * 3 + 1)
+			var i2: int = old_indices[t * 3 + 2] if (old_indices != null and old_indices.size() > 0) else (t * 3 + 2)
+
+			var ouv0 := old_uv_arr[i0]
+			var ouv1 := old_uv_arr[i1]
+			var ouv2 := old_uv_arr[i2]
+
+			var base := t * 3
+			if base + 2 >= new_uv_arr.size():
+				break
+			var nuv0 := new_uv_arr[base]
+			var nuv1 := new_uv_arr[base + 1]
+			var nuv2 := new_uv_arr[base + 2]
+
+			var d0 := nuv1 - nuv0
+			var d1 := nuv2 - nuv0
+			var denom := d0.x * d1.y - d1.x * d0.y
+			if absf(denom) < 1e-9:
+				continue
+			var inv_denom := 1.0 / denom
+
+			var area_px := absf(denom) * float(tex_size)
+			var m0 := clampf(0.85 * maxf(nuv1.distance_to(nuv2), 1e-5) / maxf(area_px, 1e-4), 0.0005, 0.35)
+			var m1 := clampf(0.85 * maxf(nuv2.distance_to(nuv0), 1e-5) / maxf(area_px, 1e-4), 0.0005, 0.35)
+			var m2 := clampf(0.85 * maxf(nuv0.distance_to(nuv1), 1e-5) / maxf(area_px, 1e-4), 0.0005, 0.35)
+
+			var min_u := minf(nuv0.x, minf(nuv1.x, nuv2.x))
+			var max_u := maxf(nuv0.x, maxf(nuv1.x, nuv2.x))
+			var min_v := minf(nuv0.y, minf(nuv1.y, nuv2.y))
+			var max_v := maxf(nuv0.y, maxf(nuv1.y, nuv2.y))
+
+			var px_min := clampi(int(floor(min_u * float(tex_size))) - 1, 0, tex_size - 1)
+			var px_max := clampi(int(ceil(max_u * float(tex_size))) + 1, 0, tex_size - 1)
+			var py_min := clampi(int(floor(min_v * float(tex_size))) - 1, 0, tex_size - 1)
+			var py_max := clampi(int(ceil(max_v * float(tex_size))) + 1, 0, tex_size - 1)
+
+			for py in range(py_min, py_max + 1):
+				var v_coord := (float(py) + 0.5) * inv_tex
+				for px in range(px_min, px_max + 1):
+					var u_coord := (float(px) + 0.5) * inv_tex
+					var d2 := Vector2(u_coord, v_coord) - nuv0
+					var w1 := (d2.x * d1.y - d1.x * d2.y) * inv_denom
+					var w2 := (d0.x * d2.y - d2.x * d0.y) * inv_denom
+					var w0 := 1.0 - w1 - w2
+					if w0 < -m0 or w1 < -m1 or w2 < -m2:
+						continue
+					var cw0 := maxf(w0, 0.0)
+					var cw1 := maxf(w1, 0.0)
+					var cw2 := maxf(w2, 0.0)
+					var csum := cw0 + cw1 + cw2
+					var suv := (ouv0 * cw0 + ouv1 * cw1 + ouv2 * cw2) / maxf(csum, 1e-6)
+					var sx := clampi(int(floor(posmod(suv.x, 1.0) * float(src_w))), 0, src_w - 1)
+					var sy := clampi(int(floor(posmod(suv.y, 1.0) * float(src_h))), 0, src_h - 1)
+					dst_img.set_pixel(px, py, src_img.get_pixel(sx, sy))
+
+	return dst_img
