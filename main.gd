@@ -26,17 +26,12 @@ const PALETTE_COLORS: Array[Color] = [
 @onready var file_dialog: FileDialog = $UI/FileDialog
 @onready var export_dialog: FileDialog = $UI/ExportDialog
 
-@onready var import_btn: Button = $UI/TopBar/TopScroll/HBox/ImportBtn
-@onready var sample_btn: Button = $UI/TopBar/TopScroll/HBox/SampleBtn
-@onready var mode_btn: Button = $UI/TopBar/TopScroll/HBox/ModeBtn
-@onready var reset_view_btn: Button = $UI/TopBar/TopScroll/HBox/ResetViewBtn
-@onready var undo_btn: Button = $UI/TopBar/TopScroll/HBox/UndoBtn
-@onready var redo_btn: Button = $UI/TopBar/TopScroll/HBox/RedoBtn
-@onready var projects_btn: Button = $UI/TopBar/TopScroll/HBox/ProjectsBtn
-@onready var parts_btn: Button = $UI/TopBar/TopScroll/HBox/PartsBtn
-@onready var export_btn: Button = $UI/TopBar/TopScroll/HBox/ExportBtn
-@onready var focus_btn: Button = $UI/TopBar/TopScroll/HBox/FocusBtn
-@onready var status_label: Label = $UI/TopBar/TopScroll/HBox/StatusLabel
+@onready var projects_btn: Button = $UI/TopBar/HBox/ProjectsBtn
+@onready var import_btn: Button = $UI/TopBar/HBox/ImportBtn
+@onready var export_btn: Button = $UI/TopBar/HBox/ExportBtn
+@onready var parts_btn: Button = $UI/TopBar/HBox/PartsBtn
+@onready var more_menu_btn: MenuButton = $UI/TopBar/HBox/MoreMenuBtn
+@onready var status_label: Label = $UI/TopBar/HBox/StatusLabel
 @onready var show_ui_btn: Button = $UI/ShowUIBtn
 
 @onready var top_bar: PanelContainer = $UI/TopBar
@@ -48,15 +43,19 @@ const PALETTE_COLORS: Array[Color] = [
 @onready var zoom_in_btn: Button = $UI/ZoomControls/ZoomInBtn
 @onready var zoom_out_btn: Button = $UI/ZoomControls/ZoomOutBtn
 
+@onready var undo_btn: Button = $UI/BottomBar/VBox/NavScroll/NavRow/UndoBtn
+@onready var redo_btn: Button = $UI/BottomBar/VBox/NavScroll/NavRow/RedoBtn
+@onready var mode_btn: Button = $UI/BottomBar/VBox/NavScroll/NavRow/ModeBtn
+@onready var sym_pill: PanelContainer = $UI/BottomBar/VBox/NavScroll/NavRow/SymPill
+@onready var mirror_x_btn: Button = $UI/BottomBar/VBox/NavScroll/NavRow/SymPill/SymHBox/MirrorXBtn
+@onready var mirror_y_btn: Button = $UI/BottomBar/VBox/NavScroll/NavRow/SymPill/SymHBox/MirrorYBtn
+@onready var mirror_z_btn: Button = $UI/BottomBar/VBox/NavScroll/NavRow/SymPill/SymHBox/MirrorZBtn
+
 @onready var brush_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/BrushBtn
 @onready var eraser_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/EraserBtn
 @onready var fill_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/FillBtn
 @onready var pick_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/PickBtn
 @onready var clear_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/ClearBtn
-@onready var sym_pill: PanelContainer = $UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill
-@onready var mirror_x_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill/SymHBox/MirrorXBtn
-@onready var mirror_y_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill/SymHBox/MirrorYBtn
-@onready var mirror_z_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/SymPill/SymHBox/MirrorZBtn
 
 @onready var radius_slider: VSlider = $UI/BrushSidebar/VBox/SlidersHBox/SizeCol/RadiusSlider
 @onready var radius_value_label: Label = $UI/BrushSidebar/VBox/SlidersHBox/SizeCol/RadiusValueLabel
@@ -113,26 +112,36 @@ var _long_press_timer: Timer
 var _long_press_pos := Vector2.ZERO
 var _confirm_dialog: ConfirmationDialog
 var _confirm_callback: Callable
+var _is_ui_hidden: bool = false
 
 
 func _ready() -> void:
+	# Scale UI cleanly for high-DPI mobile screens
+	if OS.has_feature("mobile") or OS.has_feature("android"):
+		var dpi := float(DisplayServer.screen_get_dpi())
+		var scale_f := clampf(dpi / 220.0, 1.5, 2.1) if dpi > 0.0 else 1.75
+		get_window().content_scale_factor = scale_f
+
 	# Wire camera -> gizmo sync
 	orbit_camera.camera_rotated.connect(view_gizmo.sync_camera_basis)
 	view_gizmo.view_selected.connect(_on_gizmo_view_selected)
 	view_gizmo.sync_camera_basis(camera.global_transform.basis)
 
-	# Wire top bar buttons
+	# Wire top bar & menu
 	import_btn.pressed.connect(_on_import_pressed)
-	sample_btn.pressed.connect(_on_sample_pressed)
 	mode_btn.pressed.connect(_on_mode_toggled)
-	reset_view_btn.pressed.connect(_on_reset_view_pressed)
 	undo_btn.pressed.connect(func(): paint_canvas.undo())
 	redo_btn.pressed.connect(func(): paint_canvas.redo())
 	projects_btn.pressed.connect(_on_projects_pressed)
 	parts_btn.toggled.connect(_toggle_inspector_animated)
 	export_btn.pressed.connect(_on_export_pressed)
-	focus_btn.toggled.connect(_on_focus_toggled)
-	show_ui_btn.pressed.connect(func(): focus_btn.button_pressed = false)
+	show_ui_btn.pressed.connect(func(): _on_focus_toggled(false))
+
+	var more_popup := more_menu_btn.get_popup()
+	more_popup.add_item("Switch Sample Model", 0)
+	more_popup.add_item("Reset Camera View", 1)
+	more_popup.add_item("Hide UI (Full Screen)", 2)
+	more_popup.id_pressed.connect(_on_more_menu_selected)
 	paint_canvas.history_changed.connect(_on_history_changed)
 	paint_canvas.parts_changed.connect(_refresh_parts_inspector)
 	get_viewport().size_changed.connect(_update_responsive_layout)
@@ -301,7 +310,15 @@ func _on_hardness_changed(val: float) -> void:
 	hardness_value_label.text = "%d%%" % int(round(val * 100.0))
 
 
+func _on_more_menu_selected(id: int) -> void:
+	match id:
+		0: _on_sample_pressed()
+		1: _on_reset_view_pressed()
+		2: _on_focus_toggled(true)
+
+
 func _on_focus_toggled(hide_ui: bool) -> void:
+	_is_ui_hidden = hide_ui
 	top_bar.visible = not hide_ui
 	bottom_bar.visible = not hide_ui
 	brush_sidebar.visible = not hide_ui
@@ -316,29 +333,27 @@ func _on_focus_toggled(hide_ui: bool) -> void:
 
 func _update_responsive_layout() -> void:
 	var vp_size := get_viewport().get_visible_rect().size
-	var is_compact := vp_size.x < 720.0
+	var is_compact := vp_size.x < 680.0
 
-	var gizmo_size := 108.0 if is_compact else 132.0
+	var gizmo_size := 96.0 if is_compact else 116.0
 	view_gizmo.custom_minimum_size = Vector2(gizmo_size, gizmo_size)
-	gizmo_panel.offset_left = -(gizmo_size + 16.0)
-	gizmo_panel.offset_right = -12.0
-	gizmo_panel.offset_top = 76.0
-	gizmo_panel.offset_bottom = 76.0 + gizmo_size + 4.0
+	gizmo_panel.offset_left = -(gizmo_size + 14.0)
+	gizmo_panel.offset_right = -10.0
+	gizmo_panel.offset_top = 72.0
+	gizmo_panel.offset_bottom = 72.0 + gizmo_size + 4.0
 
-	zoom_controls.offset_top = gizmo_panel.offset_bottom + 10.0
-	zoom_controls.offset_bottom = zoom_controls.offset_top + 98.0
+	zoom_controls.offset_top = gizmo_panel.offset_bottom + 8.0
+	zoom_controls.offset_bottom = zoom_controls.offset_top + 90.0
 
-	if is_compact:
-		inspector_panel.offset_left = 88.0
-		inspector_panel.offset_right = minf(260.0, vp_size.x - 16.0)
-	else:
-		inspector_panel.offset_left = 92.0
-		inspector_panel.offset_right = 310.0
+	inspector_panel.offset_left = 10.0
+	inspector_panel.offset_top = 72.0
+	inspector_panel.offset_right = minf(248.0, vp_size.x - gizmo_size - 28.0)
+	inspector_panel.offset_bottom = minf(330.0, vp_size.y * 0.42)
 
 	if projects_grid:
-		if vp_size.x < 680.0:
+		if vp_size.x < 620.0:
 			projects_grid.columns = 2
-		elif vp_size.x < 1080.0:
+		elif vp_size.x < 980.0:
 			projects_grid.columns = 3
 		else:
 			projects_grid.columns = 4
@@ -564,7 +579,7 @@ func _show_projects_home() -> void:
 
 func _show_editor_ui() -> void:
 	projects_home.visible = false
-	focus_btn.set_pressed_no_signal(false)
+	_is_ui_hidden = false
 	_fade_in_control(top_bar, 0.18)
 	_fade_in_control(bottom_bar, 0.18)
 	_fade_in_control(brush_sidebar, 0.18)
@@ -1128,7 +1143,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				var dy: float = drag.position.y - (_touch_start_pos[drag.index] as Vector2).y
 				if dy > 70.0:
 					_three_swipe_triggered = true
-					focus_btn.button_pressed = not focus_btn.button_pressed
+					_on_focus_toggled(not _is_ui_hidden)
 		elif _touches.size() == 2:
 			# 2-finger move = Pan, 2-finger pinch = Zoom
 			var pts := _touches.values()
