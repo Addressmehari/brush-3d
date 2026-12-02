@@ -3,6 +3,7 @@ extends Node3D
 ## Main controller for the 3D Brushing App prototype (Android & Desktop).
 
 enum ToolMode { PAINT, ORBIT }
+enum ActiveTool { BRUSH, ERASER, FILL, PICK }
 
 const PALETTE_COLORS: Array[Color] = [
 	Color(0.92, 0.24, 0.24), # Red
@@ -25,22 +26,31 @@ const PALETTE_COLORS: Array[Color] = [
 @onready var file_dialog: FileDialog = $UI/FileDialog
 @onready var export_dialog: FileDialog = $UI/ExportDialog
 
-@onready var import_btn: Button = $UI/TopBar/HBox/ImportBtn
-@onready var sample_btn: Button = $UI/TopBar/HBox/SampleBtn
-@onready var mode_btn: Button = $UI/TopBar/HBox/ModeBtn
-@onready var reset_view_btn: Button = $UI/TopBar/HBox/ResetViewBtn
-@onready var undo_btn: Button = $UI/TopBar/HBox/UndoBtn
-@onready var redo_btn: Button = $UI/TopBar/HBox/RedoBtn
-@onready var export_btn: Button = $UI/TopBar/HBox/ExportBtn
-@onready var status_label: Label = $UI/TopBar/HBox/StatusLabel
+@onready var import_btn: Button = $UI/TopBar/TopScroll/HBox/ImportBtn
+@onready var sample_btn: Button = $UI/TopBar/TopScroll/HBox/SampleBtn
+@onready var mode_btn: Button = $UI/TopBar/TopScroll/HBox/ModeBtn
+@onready var reset_view_btn: Button = $UI/TopBar/TopScroll/HBox/ResetViewBtn
+@onready var undo_btn: Button = $UI/TopBar/TopScroll/HBox/UndoBtn
+@onready var redo_btn: Button = $UI/TopBar/TopScroll/HBox/RedoBtn
+@onready var projects_btn: Button = $UI/TopBar/TopScroll/HBox/ProjectsBtn
+@onready var parts_btn: Button = $UI/TopBar/TopScroll/HBox/PartsBtn
+@onready var export_btn: Button = $UI/TopBar/TopScroll/HBox/ExportBtn
+@onready var status_label: Label = $UI/TopBar/TopScroll/HBox/StatusLabel
 
 @onready var zoom_in_btn: Button = $UI/ZoomControls/ZoomInBtn
 @onready var zoom_out_btn: Button = $UI/ZoomControls/ZoomOutBtn
 
-@onready var eraser_btn: Button = $UI/BottomBar/VBox/BrushRow/EraserBtn
+@onready var brush_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/BrushBtn
+@onready var eraser_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/EraserBtn
+@onready var fill_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/FillBtn
+@onready var pick_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/PickBtn
+@onready var clear_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/ClearBtn
+@onready var mirror_x_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/MirrorXBtn
+@onready var mirror_y_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/MirrorYBtn
+@onready var mirror_z_btn: Button = $UI/BottomBar/VBox/ToolScroll/ToolRow/MirrorZBtn
+
 @onready var radius_slider: HSlider = $UI/BottomBar/VBox/BrushRow/RadiusSlider
 @onready var radius_value_label: Label = $UI/BottomBar/VBox/BrushRow/RadiusValueLabel
-@onready var clear_btn: Button = $UI/BottomBar/VBox/BrushRow/ClearBtn
 @onready var opacity_slider: HSlider = $UI/BottomBar/VBox/BrushDetailRow/OpacitySlider
 @onready var opacity_value_label: Label = $UI/BottomBar/VBox/BrushDetailRow/OpacityValueLabel
 @onready var hardness_slider: HSlider = $UI/BottomBar/VBox/BrushDetailRow/HardnessSlider
@@ -48,8 +58,20 @@ const PALETTE_COLORS: Array[Color] = [
 @onready var color_hbox: HBoxContainer = $UI/BottomBar/VBox/ColorScroll/ColorHBox
 @onready var custom_color_btn: ColorPickerButton = $UI/BottomBar/VBox/ColorScroll/ColorHBox/CustomColorBtn
 
+@onready var projects_modal: PanelContainer = $UI/ProjectsModal
+@onready var close_projects_btn: Button = $UI/ProjectsModal/VBox/Header/CloseProjectsBtn
+@onready var project_name_input: LineEdit = $UI/ProjectsModal/VBox/SaveRow/ProjectNameInput
+@onready var save_project_btn: Button = $UI/ProjectsModal/VBox/SaveRow/SaveProjectBtn
+@onready var project_list: VBoxContainer = $UI/ProjectsModal/VBox/ProjectScroll/ProjectList
+
+@onready var inspector_panel: PanelContainer = $UI/InspectorPanel
+@onready var show_all_btn: Button = $UI/InspectorPanel/VBox/Header/ShowAllBtn
+@onready var close_parts_btn: Button = $UI/InspectorPanel/VBox/Header/ClosePartsBtn
+@onready var parts_list: VBoxContainer = $UI/InspectorPanel/VBox/PartsScroll/PartsList
+
 var _current_model: Node3D = null
 var _tool_mode: ToolMode = ToolMode.PAINT
+var _active_tool: ActiveTool = ActiveTool.BRUSH
 var _sample_kinds := ["sphere", "cube", "torus"]
 var _sample_idx := 0
 
@@ -77,20 +99,38 @@ func _ready() -> void:
 	reset_view_btn.pressed.connect(_on_reset_view_pressed)
 	undo_btn.pressed.connect(func(): paint_canvas.undo())
 	redo_btn.pressed.connect(func(): paint_canvas.redo())
+	projects_btn.pressed.connect(_on_projects_pressed)
+	parts_btn.toggled.connect(func(on: bool): inspector_panel.visible = on)
 	export_btn.pressed.connect(_on_export_pressed)
 	paint_canvas.history_changed.connect(_update_history_buttons)
+	paint_canvas.parts_changed.connect(_refresh_parts_inspector)
+
+	show_all_btn.pressed.connect(func(): paint_canvas.show_all_parts())
+	close_parts_btn.pressed.connect(func(): parts_btn.button_pressed = false)
 
 	# Wire zoom buttons
 	zoom_in_btn.pressed.connect(func(): orbit_camera.zoom_by(0.82))
 	zoom_out_btn.pressed.connect(func(): orbit_camera.zoom_by(1.22))
 
+	# Wire tools & symmetry
+	brush_btn.pressed.connect(func(): _set_active_tool(ActiveTool.BRUSH))
+	eraser_btn.pressed.connect(func(): _set_active_tool(ActiveTool.ERASER))
+	fill_btn.pressed.connect(func(): _set_active_tool(ActiveTool.FILL))
+	pick_btn.pressed.connect(func(): _set_active_tool(ActiveTool.PICK))
+	mirror_x_btn.toggled.connect(func(on: bool): paint_canvas.set_mirror("x", on))
+	mirror_y_btn.toggled.connect(func(on: bool): paint_canvas.set_mirror("y", on))
+	mirror_z_btn.toggled.connect(func(on: bool): paint_canvas.set_mirror("z", on))
+
 	# Wire brush controls
-	eraser_btn.toggled.connect(_on_eraser_toggled)
 	radius_slider.value_changed.connect(_on_radius_changed)
 	opacity_slider.value_changed.connect(_on_opacity_changed)
 	hardness_slider.value_changed.connect(_on_hardness_changed)
 	clear_btn.pressed.connect(func(): paint_canvas.clear_paint())
 	custom_color_btn.color_changed.connect(_on_custom_color_changed)
+
+	# Wire projects modal
+	close_projects_btn.pressed.connect(func(): projects_modal.visible = false)
+	save_project_btn.pressed.connect(_on_save_project_pressed)
 
 	# Configure FileDialogs
 	file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
@@ -196,9 +236,120 @@ func _on_hardness_changed(val: float) -> void:
 	hardness_value_label.text = "%d%%" % int(round(val * 100.0))
 
 
-func _on_eraser_toggled(toggled_on: bool) -> void:
-	paint_canvas.set_eraser(toggled_on)
-	eraser_btn.text = "Tool: Eraser" if toggled_on else "Tool: Brush"
+func _set_active_tool(tool: ActiveTool) -> void:
+	_active_tool = tool
+	brush_btn.set_pressed_no_signal(tool == ActiveTool.BRUSH)
+	eraser_btn.set_pressed_no_signal(tool == ActiveTool.ERASER)
+	fill_btn.set_pressed_no_signal(tool == ActiveTool.FILL)
+	pick_btn.set_pressed_no_signal(tool == ActiveTool.PICK)
+	paint_canvas.set_eraser(tool == ActiveTool.ERASER)
+	if tool != ActiveTool.BRUSH and tool != ActiveTool.ERASER:
+		paint_canvas.update_cursor(camera, Vector2.ZERO, false)
+
+
+func _on_projects_pressed() -> void:
+	_refresh_project_list()
+	projects_modal.visible = true
+
+
+func _refresh_project_list() -> void:
+	for child in project_list.get_children():
+		child.queue_free()
+	var names := ProjectStorage.list_projects()
+	if names.is_empty():
+		var empty_lbl := Label.new()
+		empty_lbl.text = "No saved projects yet."
+		project_list.add_child(empty_lbl)
+		return
+	for p_name in names:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var lbl := Label.new()
+		lbl.text = p_name
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(lbl)
+
+		var load_b := Button.new()
+		load_b.text = "Load"
+		load_b.custom_minimum_size = Vector2(72, 36)
+		var name_copy := p_name
+		load_b.pressed.connect(func(): _on_load_project(name_copy))
+		row.add_child(load_b)
+
+		var del_b := Button.new()
+		del_b.text = "Del"
+		del_b.custom_minimum_size = Vector2(56, 36)
+		del_b.pressed.connect(func():
+			ProjectStorage.delete_project(name_copy)
+			_refresh_project_list()
+		)
+		row.add_child(del_b)
+		project_list.add_child(row)
+
+
+func _refresh_parts_inspector() -> void:
+	for child in parts_list.get_children():
+		child.queue_free()
+
+	var parts := paint_canvas.get_parts()
+	if parts.is_empty():
+		var empty_lbl := Label.new()
+		empty_lbl.text = "No parts"
+		parts_list.add_child(empty_lbl)
+		return
+
+	for p in parts:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+
+		var eye_btn := Button.new()
+		eye_btn.custom_minimum_size = Vector2(58, 34)
+		var is_vis: bool = p["visible"]
+		eye_btn.text = "Show" if is_vis else "Hide"
+		eye_btn.modulate = Color(0.55, 1.0, 0.65) if is_vis else Color(0.6, 0.6, 0.65)
+		var t_idx: int = p["target_idx"]
+		var p_idx: int = p["part_idx"]
+		eye_btn.pressed.connect(func(): paint_canvas.set_part_visible(t_idx, p_idx, not is_vis))
+		row.add_child(eye_btn)
+
+		var name_lbl := Label.new()
+		name_lbl.text = p["name"]
+		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		name_lbl.modulate = Color.WHITE if is_vis else Color(0.55, 0.55, 0.6)
+		row.add_child(name_lbl)
+
+		parts_list.add_child(row)
+
+
+func _on_save_project_pressed() -> void:
+	if _current_model == null:
+		return
+	paint_canvas.show_all_parts()
+	var p_name := project_name_input.text.strip_edges()
+	if p_name.is_empty():
+		p_name = "Brush3D_%d" % Time.get_unix_time_from_system()
+	status_label.text = "Saving project..."
+	var res := ProjectStorage.save_project(p_name, _current_model, paint_canvas.get_base_images())
+	if not res["ok"]:
+		status_label.text = res["error"]
+		return
+	project_name_input.text = ""
+	status_label.text = "Saved: %s" % res["name"]
+	_refresh_project_list()
+
+
+func _on_load_project(p_name: String) -> void:
+	status_label.text = "Loading %s..." % p_name
+	var res := ProjectStorage.load_project(p_name)
+	if not res["ok"]:
+		status_label.text = res["error"]
+		return
+	projects_modal.visible = false
+	_set_active_model(res["node"], "Project: %s" % p_name)
+	var base_imgs: Array[Image] = res["base_images"]
+	if not base_imgs.is_empty():
+		paint_canvas.set_base_images(base_imgs)
 
 
 func _update_history_buttons() -> void:
@@ -216,6 +367,7 @@ func _on_export_pressed() -> void:
 func _on_export_file_selected(path: String) -> void:
 	if _current_model == null:
 		return
+	paint_canvas.show_all_parts()
 	var out_path := path if path.to_lower().ends_with(".glb") else (path + ".glb")
 	status_label.text = "Exporting %s..." % out_path.get_file()
 
@@ -305,6 +457,21 @@ func _set_active_model(model: Node3D, display_name: String) -> void:
 	status_label.text = display_name
 
 
+func _handle_tool_press(screen_pos: Vector2) -> bool:
+	match _active_tool:
+		ActiveTool.PICK:
+			var res := paint_canvas.pick_color_at_screen_pos(camera, screen_pos)
+			if res["ok"]:
+				_select_color(res["color"], -1)
+				_set_active_tool(ActiveTool.BRUSH)
+				return true
+			return false
+		ActiveTool.FILL:
+			return paint_canvas.fill_at_screen_pos(camera, screen_pos)
+		_:
+			return paint_canvas.paint_at_screen_pos(camera, screen_pos, false)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var key_ev := event as InputEventKey
@@ -325,8 +492,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_touches[event.index] = event.position
 			if _touches.size() == 1:
 				if _tool_mode == ToolMode.PAINT:
-					var hit := paint_canvas.paint_at_screen_pos(camera, event.position, false)
-					_is_painting = hit
+					var hit := _handle_tool_press(event.position)
+					_is_painting = hit and (_active_tool == ActiveTool.BRUSH or _active_tool == ActiveTool.ERASER)
 					_is_orbiting_touch = not hit
 				else:
 					_is_painting = false
@@ -375,7 +542,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_mouse_left_down = event.pressed
 				if event.pressed:
 					if _tool_mode == ToolMode.PAINT:
-						var hit := paint_canvas.paint_at_screen_pos(camera, event.position, false)
+						var hit := _handle_tool_press(event.position)
 						_mouse_orbit_from_bg = not hit
 					else:
 						_mouse_orbit_from_bg = true
@@ -403,7 +570,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif _mouse_left_down:
 			if _mouse_orbit_from_bg or _tool_mode == ToolMode.ORBIT:
 				orbit_camera.orbit_by(event.relative)
-			else:
+			elif _active_tool == ActiveTool.BRUSH or _active_tool == ActiveTool.ERASER:
 				paint_canvas.paint_at_screen_pos(camera, event.position, true)
 		else:
-			paint_canvas.update_cursor(camera, event.position, _tool_mode == ToolMode.PAINT)
+			var show_cursor := (_tool_mode == ToolMode.PAINT) and (_active_tool == ActiveTool.BRUSH or _active_tool == ActiveTool.ERASER)
+			paint_canvas.update_cursor(camera, event.position, show_cursor)

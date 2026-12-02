@@ -76,52 +76,69 @@ anchor_right = 1.0
 offset_left = 12.0
 offset_top = 12.0
 offset_right = -12.0
-offset_bottom = 68.0
+offset_bottom = 72.0
 grow_horizontal = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
 
-[node name="HBox" type="HBoxContainer" parent="UI/TopBar"]
+[node name="TopScroll" type="ScrollContainer" parent="UI/TopBar"]
 layout_mode = 2
+vertical_scroll_mode = 0
+
+[node name="HBox" type="HBoxContainer" parent="UI/TopBar/TopScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
 theme_override_constants/separation = 8
 
-[node name="ImportBtn" type="Button" parent="UI/TopBar/HBox"]
-custom_minimum_size = Vector2(120, 40)
+[node name="ImportBtn" type="Button" parent="UI/TopBar/TopScroll/HBox"]
+custom_minimum_size = Vector2(105, 40)
 layout_mode = 2
 text = "Import 3D"
 
-[node name="SampleBtn" type="Button" parent="UI/TopBar/HBox"]
-custom_minimum_size = Vector2(90, 40)
+[node name="SampleBtn" type="Button" parent="UI/TopBar/TopScroll/HBox"]
+custom_minimum_size = Vector2(82, 40)
 layout_mode = 2
 text = "Sample"
 
-[node name="ModeBtn" type="Button" parent="UI/TopBar/HBox"]
-custom_minimum_size = Vector2(115, 40)
+[node name="ModeBtn" type="Button" parent="UI/TopBar/TopScroll/HBox"]
+custom_minimum_size = Vector2(108, 40)
 layout_mode = 2
 text = "Mode: Paint"
 
-[node name="ResetViewBtn" type="Button" parent="UI/TopBar/HBox"]
-custom_minimum_size = Vector2(96, 40)
+[node name="ResetViewBtn" type="Button" parent="UI/TopBar/TopScroll/HBox"]
+custom_minimum_size = Vector2(88, 40)
 layout_mode = 2
-text = "Reset View"
+text = "Reset"
 
-[node name="UndoBtn" type="Button" parent="UI/TopBar/HBox"]
-custom_minimum_size = Vector2(72, 40)
+[node name="UndoBtn" type="Button" parent="UI/TopBar/TopScroll/HBox"]
+custom_minimum_size = Vector2(68, 40)
 layout_mode = 2
 disabled = true
 text = "Undo"
 
-[node name="RedoBtn" type="Button" parent="UI/TopBar/HBox"]
-custom_minimum_size = Vector2(72, 40)
+[node name="RedoBtn" type="Button" parent="UI/TopBar/TopScroll/HBox"]
+custom_minimum_size = Vector2(68, 40)
 layout_mode = 2
 disabled = true
 text = "Redo"
 
-[node name="ExportBtn" type="Button" parent="UI/TopBar/HBox"]
+[node name="ProjectsBtn" type="Button" parent="UI/TopBar/TopScroll/HBox"]
+custom_minimum_size = Vector2(92, 40)
+layout_mode = 2
+text = "Projects"
+
+[node name="PartsBtn" type="Button" parent="UI/TopBar/TopScroll/HBox"]
+custom_minimum_size = Vector2(78, 40)
+layout_mode = 2
+toggle_mode = true
+text = "Parts"
+
+[node name="ExportBtn" type="Button" parent="UI/TopBar/TopScroll/HBox"]
 custom_minimum_size = Vector2(96, 40)
 layout_mode = 2
 text = "Export GLB"
 
-[node name="StatusLabel" type="Label" parent="UI/TopBar/HBox"]
+[node name="StatusLabel" type="Label" parent="UI/TopBar/TopScroll/HBox"]
+custom_minimum_size = Vector2(120, 0)
 layout_mode = 2
 size_flags_horizontal = 3
 text = "Sample: Sphere"
@@ -171,7 +188,7 @@ anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
 offset_left = 12.0
-offset_top = -172.0
+offset_top = -216.0
 offset_right = -12.0
 offset_bottom = -12.0
 grow_horizontal = 2
@@ -182,15 +199,71 @@ theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
 layout_mode = 2
 theme_override_constants/separation = 8
 
+[node name="ToolScroll" type="ScrollContainer" parent="UI/BottomBar/VBox"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+vertical_scroll_mode = 0
+
+[node name="ToolRow" type="HBoxContainer" parent="UI/BottomBar/VBox/ToolScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
+
+[node name="BrushBtn" type="Button" parent="UI/BottomBar/VBox/ToolScroll/ToolRow"]
+custom_minimum_size = Vector2(74, 36)
+layout_mode = 2
+toggle_mode = true
+button_pressed = true
+text = "Brush"
+
+[node name="EraserBtn" type="Button" parent="UI/BottomBar/VBox/ToolScroll/ToolRow"]
+custom_minimum_size = Vector2(74, 36)
+layout_mode = 2
+toggle_mode = true
+text = "Eraser"
+
+[node name="FillBtn" type="Button" parent="UI/BottomBar/VBox/ToolScroll/ToolRow"]
+custom_minimum_size = Vector2(64, 36)
+layout_mode = 2
+toggle_mode = true
+text = "Fill"
+
+[node name="PickBtn" type="Button" parent="UI/BottomBar/VBox/ToolScroll/ToolRow"]
+custom_minimum_size = Vector2(68, 36)
+layout_mode = 2
+toggle_mode = true
+text = "Pick"
+
+[node name="ClearBtn" type="Button" parent="UI/BottomBar/VBox/ToolScroll/ToolRow"]
+custom_minimum_size = Vector2(68, 36)
+layout_mode = 2
+text = "Clear"
+
+[node name="MirrorLabel" type="Label" parent="UI/BottomBar/VBox/ToolScroll/ToolRow"]
+layout_mode = 2
+text = "  Sym:"
+
+[node name="MirrorXBtn" type="Button" parent="UI/BottomBar/VBox/ToolScroll/ToolRow"]
+custom_minimum_size = Vector2(44, 36)
+layout_mode = 2
+toggle_mode = true
+text = "X"
+
+[node name="MirrorYBtn" type="Button" parent="UI/BottomBar/VBox/ToolScroll/ToolRow"]
+custom_minimum_size = Vector2(44, 36)
+layout_mode = 2
+toggle_mode = true
+text = "Y"
+
+[node name="MirrorZBtn" type="Button" parent="UI/BottomBar/VBox/ToolScroll/ToolRow"]
+custom_minimum_size = Vector2(44, 36)
+layout_mode = 2
+toggle_mode = true
+text = "Z"
+
 [node name="BrushRow" type="HBoxContainer" parent="UI/BottomBar/VBox"]
 layout_mode = 2
 theme_override_constants/separation = 10
-
-[node name="EraserBtn" type="Button" parent="UI/BottomBar/VBox/BrushRow"]
-custom_minimum_size = Vector2(105, 36)
-layout_mode = 2
-toggle_mode = true
-text = "Tool: Brush"
 
 [node name="BrushNameLabel" type="Label" parent="UI/BottomBar/VBox/BrushRow"]
 layout_mode = 2
@@ -210,11 +283,6 @@ custom_minimum_size = Vector2(44, 0)
 layout_mode = 2
 text = "0.12"
 horizontal_alignment = 2
-
-[node name="ClearBtn" type="Button" parent="UI/BottomBar/VBox/BrushRow"]
-custom_minimum_size = Vector2(74, 36)
-layout_mode = 2
-text = "Clear"
 
 [node name="BrushDetailRow" type="HBoxContainer" parent="UI/BottomBar/VBox"]
 layout_mode = 2
@@ -288,3 +356,101 @@ ok_button_text = "Save"
 file_mode = 4
 access = 2
 use_native_dialog = true
+
+[node name="ProjectsModal" type="PanelContainer" parent="UI"]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -210.0
+offset_top = -180.0
+offset_right = 210.0
+offset_bottom = 180.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="VBox" type="VBoxContainer" parent="UI/ProjectsModal"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Header" type="HBoxContainer" parent="UI/ProjectsModal/VBox"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="UI/ProjectsModal/VBox/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Saved Projects (Local)"
+
+[node name="CloseProjectsBtn" type="Button" parent="UI/ProjectsModal/VBox/Header"]
+custom_minimum_size = Vector2(72, 34)
+layout_mode = 2
+text = "Close"
+
+[node name="SaveRow" type="HBoxContainer" parent="UI/ProjectsModal/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ProjectNameInput" type="LineEdit" parent="UI/ProjectsModal/VBox/SaveRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "Project name..."
+
+[node name="SaveProjectBtn" type="Button" parent="UI/ProjectsModal/VBox/SaveRow"]
+custom_minimum_size = Vector2(88, 38)
+layout_mode = 2
+text = "Save"
+
+[node name="ProjectScroll" type="ScrollContainer" parent="UI/ProjectsModal/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="ProjectList" type="VBoxContainer" parent="UI/ProjectsModal/VBox/ProjectScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
+
+[node name="InspectorPanel" type="PanelContainer" parent="UI"]
+visible = false
+anchors_preset = 9
+anchor_bottom = 1.0
+offset_left = 12.0
+offset_top = 80.0
+offset_right = 248.0
+offset_bottom = -224.0
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="VBox" type="VBoxContainer" parent="UI/InspectorPanel"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Header" type="HBoxContainer" parent="UI/InspectorPanel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Title" type="Label" parent="UI/InspectorPanel/VBox/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Parts"
+
+[node name="ShowAllBtn" type="Button" parent="UI/InspectorPanel/VBox/Header"]
+custom_minimum_size = Vector2(76, 32)
+layout_mode = 2
+text = "Show All"
+
+[node name="ClosePartsBtn" type="Button" parent="UI/InspectorPanel/VBox/Header"]
+custom_minimum_size = Vector2(34, 32)
+layout_mode = 2
+text = "X"
+
+[node name="PartsScroll" type="ScrollContainer" parent="UI/InspectorPanel/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="PartsList" type="VBoxContainer" parent="UI/InspectorPanel/VBox/PartsScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
