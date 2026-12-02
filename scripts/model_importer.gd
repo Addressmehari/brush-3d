@@ -10,7 +10,33 @@ const DEFAULT_BASE_COLOR := Color(0.92, 0.92, 0.94, 1.0)
 
 
 static func import_model(path: String) -> Dictionary:
-	var ext := path.get_extension().to_lower()
+	var local_path := path
+	var temp_path := ""
+	var ext := path.uri_decode().get_extension().to_lower()
+
+	if path.begins_with("content://"):
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f == null:
+			return {"ok": false, "error": "Cannot read selected file (error %d)." % FileAccess.get_open_error(), "node": null}
+		var bytes := f.get_buffer(f.get_length())
+		f.close()
+		if bytes.is_empty():
+			return {"ok": false, "error": "Selected file is empty.", "node": null}
+
+		if ext not in ["glb", "gltf", "obj", "fbx"]:
+			ext = _detect_format_from_bytes(bytes)
+		if ext.is_empty():
+			return {"ok": false, "error": "Could not detect 3D format. Use .glb, .gltf, .obj, or .fbx.", "node": null}
+
+		DirAccess.make_dir_recursive_absolute("user://imports")
+		temp_path = "user://imports/_temp_import.%s" % ext
+		var out_f := FileAccess.open(temp_path, FileAccess.WRITE)
+		if out_f == null:
+			return {"ok": false, "error": "Failed to stage file locally (error %d)." % FileAccess.get_open_error(), "node": null}
+		out_f.store_buffer(bytes)
+		out_f.close()
+		local_path = temp_path
+
 	var root: Node3D = null
 	var err_msg := ""
 
@@ -18,7 +44,7 @@ static func import_model(path: String) -> Dictionary:
 		"gltf", "glb":
 			var gltf := GLTFDocument.new()
 			var state := GLTFState.new()
-			var err := gltf.append_from_file(path, state)
+			var err := gltf.append_from_file(local_path, state)
 			if err != OK:
 				err_msg = "Failed to load glTF/GLB (error %d)." % err
 			else:
@@ -27,7 +53,7 @@ static func import_model(path: String) -> Dictionary:
 			if ClassDB.class_exists("FBXDocument") and ClassDB.class_exists("FBXState"):
 				var fbx = ClassDB.instantiate("FBXDocument")
 				var state = ClassDB.instantiate("FBXState")
-				var err: int = fbx.append_from_file(path, state)
+				var err: int = fbx.append_from_file(local_path, state)
 				if err != OK:
 					err_msg = "Failed to load FBX (error %d)." % err
 				else:
@@ -35,12 +61,14 @@ static func import_model(path: String) -> Dictionary:
 			else:
 				err_msg = "FBX runtime importer is not available in this Godot build."
 		"obj":
-			var mesh := ObjLoader.load_from_file(path)
+			var mesh := ObjLoader.load_from_file(local_path)
 			if mesh == null:
 				err_msg = "Failed to parse OBJ file."
 			else:
 				root = Node3D.new()
-				root.name = path.get_file().get_basename()
+				root.name = path.uri_decode().get_file().get_basename()
+				if root.name.is_empty():
+					root.name = "ImportedOBJ"
 				var mi := MeshInstance3D.new()
 				mi.name = "ObjMesh"
 				mi.mesh = mesh
@@ -48,10 +76,29 @@ static func import_model(path: String) -> Dictionary:
 		_:
 			err_msg = "Unsupported format '.%s'. Use .glb, .gltf, .obj, or .fbx." % ext
 
+	if not temp_path.is_empty() and FileAccess.file_exists(temp_path):
+		DirAccess.remove_absolute(temp_path)
+
 	if root == null:
 		return {"ok": false, "error": err_msg, "node": null}
 
 	return {"ok": true, "error": "", "node": root}
+
+
+static func _detect_format_from_bytes(bytes: PackedByteArray) -> String:
+	if bytes.size() >= 4 and bytes[0] == 0x67 and bytes[1] == 0x6C and bytes[2] == 0x54 and bytes[3] == 0x46:
+		return "glb"
+	var head := bytes.slice(0, mini(bytes.size(), 512)).get_string_from_utf8()
+	if head.begins_with("Kaydara FBX Binary"):
+		return "fbx"
+	var trimmed := head.strip_edges()
+	if trimmed.begins_with("{") and (trimmed.contains("\"asset\"") or trimmed.contains("\"scenes\"") or trimmed.contains("\"nodes\"")):
+		return "gltf"
+	for line in head.split("\n"):
+		var l := line.strip_edges()
+		if l.begins_with("v ") or l.begins_with("vn ") or l.begins_with("vt ") or l.begins_with("f ") or l.begins_with("mtllib ") or l.begins_with("o "):
+			return "obj"
+	return ""
 
 
 static func prepare_and_normalize_model(root: Node3D) -> void:

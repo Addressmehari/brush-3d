@@ -129,6 +129,13 @@ var _long_press_pos := Vector2.ZERO
 var _confirm_dialog: ConfirmationDialog
 var _confirm_callback: Callable
 var _is_ui_hidden: bool = false
+var _web_import_server: WebImportServer
+var _import_modal: PanelContainer
+var _import_lan_label: Label
+var _import_url_input: LineEdit
+var _import_status_label: Label
+var _http_request: HTTPRequest
+var _http_target_path: String = ""
 
 
 func _ready() -> void:
@@ -225,6 +232,12 @@ func _ready() -> void:
 	)
 	$UI.add_child(_confirm_dialog)
 
+	_web_import_server = WebImportServer.new()
+	_http_request = HTTPRequest.new()
+	_http_request.request_completed.connect(_on_http_import_completed)
+	add_child(_http_request)
+	_build_android_import_modal()
+
 	# Wire ProjectsHome & ResolutionModal buttons
 	res_128_btn.pressed.connect(func(): _on_resolution_chosen(128))
 	res_256_btn.pressed.connect(func(): _on_resolution_chosen(256))
@@ -279,17 +292,22 @@ func _ready() -> void:
 	hardness_slider.value_changed.connect(_on_hardness_changed)
 	custom_color_btn.color_changed.connect(_on_custom_color_changed)
 
-	# Configure FileDialogs
+	# Configure FileDialogs (on Android, native SAF dialog with */* MIME avoids greyed-out 3D files and needs no storage permissions)
+	var is_android := OS.has_feature("android") or OS.get_name() == "Android"
 	file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	file_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	file_dialog.use_native_dialog = true
-	file_dialog.filters = PackedStringArray([
-		"*.glb, *.gltf, *.obj, *.fbx ; 3D Models",
-		"*.glb ; GLB Binary",
-		"*.gltf ; glTF Scene",
-		"*.obj ; Wavefront OBJ",
-		"*.fbx ; Autodesk FBX"
-	])
+	if is_android:
+		file_dialog.filters = PackedStringArray(["*.* ; All 3D Models ; */*"])
+	else:
+		file_dialog.filters = PackedStringArray([
+			"*.glb, *.gltf, *.obj, *.fbx ; 3D Models",
+			"*.glb ; GLB Binary",
+			"*.gltf ; glTF Scene",
+			"*.obj ; Wavefront OBJ",
+			"*.fbx ; Autodesk FBX",
+			"* ; All Files"
+		])
 	file_dialog.file_selected.connect(_on_file_selected)
 
 	export_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
@@ -951,17 +969,37 @@ func _on_confirm_export_pressed() -> void:
 	export_modal.visible = false
 	var fmt_id := format_option.get_selected_id()
 	var base_name := _active_project_name if not _active_project_name.is_empty() else "painted_model"
+	var filters := PackedStringArray(["*.glb ; GLB Binary ; model/gltf-binary,*/*"])
+	var default_file := "%s.glb" % base_name
 	match fmt_id:
 		1:
-			export_dialog.filters = PackedStringArray(["*.gltf ; glTF Scene"])
-			export_dialog.current_file = "%s.gltf" % base_name
+			filters = PackedStringArray(["*.gltf ; glTF Scene"])
+			default_file = "%s.gltf" % base_name
 		2:
-			export_dialog.filters = PackedStringArray(["*.png ; PNG Texture"])
-			export_dialog.current_file = "%s_tex.png" % base_name
-		_:
-			export_dialog.filters = PackedStringArray(["*.glb ; GLB Binary"])
-			export_dialog.current_file = "%s.glb" % base_name
+			filters = PackedStringArray(["*.png ; PNG Texture ; image/png"])
+			default_file = "%s_tex.png" % base_name
+
+	if (OS.has_feature("android") or OS.get_name() == "Android") and DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE):
+		DisplayServer.file_dialog_show(
+			"Export Painted Model",
+			"",
+			default_file,
+			false,
+			DisplayServer.FILE_DIALOG_MODE_SAVE_FILE,
+			filters,
+			_on_native_export_dialog_result
+		)
+		return
+
+	export_dialog.filters = filters
+	export_dialog.current_file = default_file
 	export_dialog.popup_centered_ratio(0.8)
+
+
+func _on_native_export_dialog_result(status: bool, selected_paths: PackedStringArray, _selected_filter_index: int) -> void:
+	if not status or selected_paths.is_empty():
+		return
+	call_deferred("_on_export_file_selected", selected_paths[0])
 
 
 func _on_export_file_selected(path: String) -> void:
@@ -1101,7 +1139,173 @@ func _on_gizmo_view_selected(view_name: String) -> void:
 
 
 func _on_import_pressed() -> void:
+	if OS.has_feature("android") or OS.get_name() == "Android":
+		_open_android_import_modal()
+		return
 	file_dialog.popup_centered_ratio(0.8)
+
+
+func _process(_delta: float) -> void:
+	if _web_import_server != null:
+		var uploaded := _web_import_server.pop_uploaded_file()
+		if not uploaded.is_empty():
+			_web_import_server.stop_server()
+			if _import_modal:
+				_import_modal.visible = false
+			_on_file_selected(uploaded)
+
+
+func _exit_tree() -> void:
+	if _web_import_server != null:
+		_web_import_server.stop_server()
+
+
+func _build_android_import_modal() -> void:
+	_import_modal = PanelContainer.new()
+	_import_modal.name = "AndroidImportModal"
+	_import_modal.visible = false
+	_import_modal.z_index = 100
+	_import_modal.anchor_left = 0.5
+	_import_modal.anchor_top = 0.5
+	_import_modal.anchor_right = 0.5
+	_import_modal.anchor_bottom = 0.5
+	_import_modal.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_import_modal.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_import_modal.custom_minimum_size = Vector2(320, 0)
+	_import_modal.offset_left = -160
+	_import_modal.offset_top = -180
+	_import_modal.offset_right = 160
+	_import_modal.offset_bottom = 180
+
+	var panel_sb := StyleBoxFlat.new()
+	panel_sb.bg_color = Color(0.10, 0.115, 0.155, 0.98)
+	panel_sb.border_width_left = 1
+	panel_sb.border_width_top = 1
+	panel_sb.border_width_right = 1
+	panel_sb.border_width_bottom = 1
+	panel_sb.border_color = Color(1, 1, 1, 0.14)
+	panel_sb.corner_radius_top_left = 14
+	panel_sb.corner_radius_top_right = 14
+	panel_sb.corner_radius_bottom_left = 14
+	panel_sb.corner_radius_bottom_right = 14
+	panel_sb.content_margin_left = 16
+	panel_sb.content_margin_right = 16
+	panel_sb.content_margin_top = 16
+	panel_sb.content_margin_bottom = 16
+	_import_modal.add_theme_stylebox_override("panel", panel_sb)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	_import_modal.add_child(vbox)
+
+	var title := Label.new()
+	title.text = "Import 3D Model"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 16)
+	vbox.add_child(title)
+
+	var desc := Label.new()
+	desc.text = "Pick a .glb, .gltf, .obj, or .fbx file via your browser:"
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	desc.add_theme_font_size_override("font_size", 12)
+	desc.modulate = Color(0.75, 0.80, 0.88)
+	vbox.add_child(desc)
+
+	var browser_btn := Button.new()
+	browser_btn.text = "Open Browser to Pick File"
+	browser_btn.custom_minimum_size = Vector2(0, 42)
+	_style_mirror_axis_btn(browser_btn, Color(0.24, 0.55, 0.98))
+	var b_sb := browser_btn.get_theme_stylebox("pressed") as StyleBoxFlat
+	if b_sb:
+		browser_btn.add_theme_stylebox_override("normal", b_sb)
+	browser_btn.pressed.connect(func():
+		var url := "http://127.0.0.1:%d" % _web_import_server.get_port()
+		OS.shell_open(url)
+		_import_status_label.text = "Waiting for file from browser..."
+	)
+	vbox.add_child(browser_btn)
+
+	_import_lan_label = Label.new()
+	_import_lan_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_import_lan_label.add_theme_font_size_override("font_size", 11)
+	_import_lan_label.modulate = Color(0.55, 0.72, 0.98)
+	vbox.add_child(_import_lan_label)
+
+	var sep := HSeparator.new()
+	vbox.add_child(sep)
+
+	var url_lbl := Label.new()
+	url_lbl.text = "Or paste a direct model URL:"
+	url_lbl.add_theme_font_size_override("font_size", 12)
+	vbox.add_child(url_lbl)
+
+	_import_url_input = LineEdit.new()
+	_import_url_input.placeholder_text = "https://example.com/model.glb"
+	_import_url_input.custom_minimum_size = Vector2(0, 36)
+	vbox.add_child(_import_url_input)
+
+	var dl_btn := Button.new()
+	dl_btn.text = "Download & Import URL"
+	dl_btn.custom_minimum_size = Vector2(0, 38)
+	dl_btn.pressed.connect(_on_download_url_pressed)
+	vbox.add_child(dl_btn)
+
+	_import_status_label = Label.new()
+	_import_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_import_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_import_status_label.add_theme_font_size_override("font_size", 11)
+	_import_status_label.modulate = Color(0.75, 0.88, 0.75)
+	vbox.add_child(_import_status_label)
+
+	var cancel_btn := Button.new()
+	cancel_btn.text = "Cancel"
+	cancel_btn.custom_minimum_size = Vector2(0, 36)
+	cancel_btn.pressed.connect(func():
+		_web_import_server.stop_server()
+		_import_modal.visible = false
+	)
+	vbox.add_child(cancel_btn)
+
+	$UI.add_child(_import_modal)
+
+
+func _open_android_import_modal() -> void:
+	var port := _web_import_server.start_server(8765)
+	if port > 0:
+		_import_lan_label.text = "Or from PC on same Wi-Fi:\n%s" % _web_import_server.get_lan_url()
+		_import_status_label.text = "Server ready on port %d" % port
+	else:
+		_import_lan_label.text = "Local web server unavailable"
+		_import_status_label.text = "You can still paste a URL below."
+	_fade_in_control(_import_modal, 0.14)
+
+
+func _on_download_url_pressed() -> void:
+	var url := _import_url_input.text.strip_edges()
+	if url.is_empty() or not (url.begins_with("http://") or url.begins_with("https://")):
+		_import_status_label.text = "Enter a valid http:// or https:// URL."
+		return
+	DirAccess.make_dir_recursive_absolute("user://imports")
+	var fname := url.get_file().split("?")[0].validate_filename()
+	if fname.is_empty():
+		fname = "downloaded_%d.glb" % Time.get_unix_time_from_system()
+	_http_target_path = "user://imports/%s" % fname
+	_http_request.download_file = _http_target_path
+	var err := _http_request.request(url)
+	if err != OK:
+		_import_status_label.text = "Request failed (error %d)" % err
+	else:
+		_import_status_label.text = "Downloading..."
+
+
+func _on_http_import_completed(result: int, response_code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+	if result != HTTPRequest.RESULT_SUCCESS or response_code < 200 or response_code >= 300:
+		_import_status_label.text = "Download failed (code %d)" % response_code
+		return
+	_web_import_server.stop_server()
+	_import_modal.visible = false
+	_on_file_selected(_http_target_path)
 
 
 func _confirm_action(title_text: String, body_text: String, ok_label: String, action: Callable) -> void:
@@ -1145,9 +1349,13 @@ func _on_resolution_chosen(tex_size: int) -> void:
 		var res := ModelImporter.import_model(path)
 		if not res["ok"]:
 			status_label.text = res["error"]
+			_show_export_notice("Import Failed", res["error"])
 			return
-		_active_project_id = ProjectStorage.generate_id(path.get_file().get_basename())
-		_active_project_name = path.get_file().get_basename()
+		var decoded_name := path.uri_decode().get_file().get_basename()
+		if decoded_name.is_empty() or decoded_name.contains(":"):
+			decoded_name = "Model_%d" % Time.get_unix_time_from_system()
+		_active_project_id = ProjectStorage.generate_id(decoded_name)
+		_active_project_name = decoded_name
 		_project_dirty = true
 		_show_editor_ui()
 		_set_active_model(res["node"], _active_project_name, _active_tex_size)
