@@ -2,14 +2,21 @@ class_name ViewGizmo
 extends SubViewportContainer
 
 ## Interactive top-right 3D orientation gizmo synced with the main camera.
-## Tapping/clicking any axis handle snaps the main camera to that side.
+## Tapping/clicking any axis handle snaps the main camera to that side;
+## dragging anywhere on the gizmo orbits the main camera around its current target.
 
 signal view_selected(view_name: String)
+signal orbit_dragged(delta: Vector2, is_touch: bool)
 
 var _subviewport: SubViewport
 var _gizmo_camera: Camera3D
 var _pivot: Node3D
 var _handles: Array[Dictionary] = []
+var _is_pressed: bool = false
+var _is_dragging: bool = false
+var _drag_touch_idx: int = -1
+var _press_pos: Vector2 = Vector2.ZERO
+var _last_pos: Vector2 = Vector2.ZERO
 
 
 func _ready() -> void:
@@ -128,19 +135,65 @@ func sync_camera_basis(cam_basis: Basis) -> void:
 
 
 func _gui_input(event: InputEvent) -> void:
-	var tap_pos := Vector2.ZERO
-	var is_tap := false
-
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-		tap_pos = event.position
-		is_tap = true
-	elif event is InputEventScreenTouch and event.pressed:
-		tap_pos = event.position
-		is_tap = true
-
-	if not is_tap:
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.pressed and not _is_pressed:
+			_is_pressed = true
+			_is_dragging = false
+			_drag_touch_idx = touch.index
+			_press_pos = touch.position
+			_last_pos = touch.position
+			accept_event()
+		elif not touch.pressed and _is_pressed and touch.index == _drag_touch_idx:
+			if not _is_dragging:
+				_try_select_handle(_press_pos)
+			_is_pressed = false
+			_is_dragging = false
+			_drag_touch_idx = -1
+			accept_event()
 		return
 
+	if event is InputEventScreenDrag:
+		var drag := event as InputEventScreenDrag
+		if _is_pressed and drag.index == _drag_touch_idx:
+			var delta := drag.position - _last_pos
+			_last_pos = drag.position
+			if not _is_dragging and _press_pos.distance_to(drag.position) > 6.0:
+				_is_dragging = true
+			if _is_dragging:
+				orbit_dragged.emit(delta * 1.4, true)
+			accept_event()
+		return
+
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				_is_pressed = true
+				_is_dragging = false
+				_drag_touch_idx = -1
+				_press_pos = mb.position
+				_last_pos = mb.position
+			elif _is_pressed and _drag_touch_idx == -1:
+				if not _is_dragging:
+					_try_select_handle(_press_pos)
+				_is_pressed = false
+				_is_dragging = false
+			accept_event()
+		return
+
+	if event is InputEventMouseMotion and _is_pressed and _drag_touch_idx == -1:
+		var mm := event as InputEventMouseMotion
+		var delta := mm.position - _last_pos
+		_last_pos = mm.position
+		if not _is_dragging and _press_pos.distance_to(mm.position) > 5.0:
+			_is_dragging = true
+		if _is_dragging:
+			orbit_dragged.emit(delta * 1.35, false)
+		accept_event()
+
+
+func _try_select_handle(tap_pos: Vector2) -> void:
 	# Scale tap_pos from widget size to subviewport size
 	var vp_size := Vector2(_subviewport.size)
 	var scaled_pos: Vector2 = tap_pos * (vp_size / size.max(Vector2.ONE))
@@ -160,4 +213,3 @@ func _gui_input(event: InputEvent) -> void:
 
 	if not best_view.is_empty():
 		view_selected.emit(best_view)
-		accept_event()

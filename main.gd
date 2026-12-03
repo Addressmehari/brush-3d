@@ -177,6 +177,7 @@ func _ready() -> void:
 	# Wire camera -> gizmo sync
 	orbit_camera.camera_rotated.connect(view_gizmo.sync_camera_basis)
 	view_gizmo.view_selected.connect(_on_gizmo_view_selected)
+	view_gizmo.orbit_dragged.connect(orbit_camera.orbit_by)
 	view_gizmo.sync_camera_basis(camera.global_transform.basis)
 
 	# Wire top bar & popovers
@@ -241,13 +242,13 @@ func _ready() -> void:
 	paint_canvas.history_changed.connect(_on_history_changed)
 	paint_canvas.stroke_progressed.connect(func():
 		if _timelapse and not _suppress_tl_capture and not projects_home.visible:
-			_timelapse.capture_stroke_progress(85)
+			_timelapse.capture_stroke_progress(180)
 	)
 	paint_canvas.parts_changed.connect(_refresh_parts_inspector)
 	get_viewport().size_changed.connect(_update_responsive_layout)
 
 	_auto_save_timer = Timer.new()
-	_auto_save_timer.wait_time = 1.0
+	_auto_save_timer.wait_time = 4.0
 	_auto_save_timer.one_shot = true
 	_auto_save_timer.timeout.connect(_on_auto_save_timeout)
 	add_child(_auto_save_timer)
@@ -313,8 +314,16 @@ func _ready() -> void:
 	_update_responsive_layout()
 
 	# Wire zoom buttons
-	zoom_in_btn.pressed.connect(func(): orbit_camera.zoom_by(0.82))
-	zoom_out_btn.pressed.connect(func(): orbit_camera.zoom_by(1.22))
+	zoom_in_btn.pressed.connect(func(): orbit_camera.zoom_by(0.78))
+	zoom_out_btn.pressed.connect(func(): orbit_camera.zoom_by(1.28))
+	var focus_zoom_btn := Button.new()
+	focus_zoom_btn.name = "FocusZoomBtn"
+	focus_zoom_btn.text = "Fit"
+	focus_zoom_btn.tooltip_text = "Focus selected part or reset view"
+	focus_zoom_btn.custom_minimum_size = Vector2(46, 40)
+	focus_zoom_btn.add_theme_font_size_override("font_size", 12)
+	focus_zoom_btn.pressed.connect(_on_focus_zoom_pressed)
+	zoom_controls.add_child(focus_zoom_btn)
 
 	# Wire tools & symmetry
 	brush_btn.pressed.connect(func(): _set_active_tool(ActiveTool.BRUSH))
@@ -483,7 +492,7 @@ func _upgrade_brush_sliders() -> void:
 
 	_smooth_radius_slider = SmoothVerticalSlider.new()
 	_smooth_radius_slider.name = "SmoothRadiusSlider"
-	_smooth_radius_slider.custom_minimum_size = Vector2(38, 125)
+	_smooth_radius_slider.custom_minimum_size = Vector2(44, 136)
 	_smooth_radius_slider.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_smooth_radius_slider.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_smooth_radius_slider.accent_color = Color(0.24, 0.55, 0.98, 1.0)
@@ -497,7 +506,7 @@ func _upgrade_brush_sliders() -> void:
 
 	_smooth_opacity_slider = SmoothVerticalSlider.new()
 	_smooth_opacity_slider.name = "SmoothOpacitySlider"
-	_smooth_opacity_slider.custom_minimum_size = Vector2(38, 125)
+	_smooth_opacity_slider.custom_minimum_size = Vector2(44, 136)
 	_smooth_opacity_slider.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_smooth_opacity_slider.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_smooth_opacity_slider.accent_color = PALETTE_COLORS[0]
@@ -668,25 +677,29 @@ func _update_responsive_layout() -> void:
 	var vp_size := get_viewport().get_visible_rect().size
 	var is_compact := vp_size.x < 680.0
 
-	var gizmo_size := 94.0 if is_compact else 112.0
+	top_bar.offset_bottom = 66.0
+
+	var gizmo_size := 102.0 if is_compact else 124.0
 	view_gizmo.custom_minimum_size = Vector2(gizmo_size, gizmo_size)
-	gizmo_panel.offset_left = -(gizmo_size + 12.0)
-	gizmo_panel.offset_right = -8.0
-	gizmo_panel.offset_top = 64.0
-	gizmo_panel.offset_bottom = 64.0 + gizmo_size + 4.0
+	gizmo_panel.offset_left = -(gizmo_size + 14.0)
+	gizmo_panel.offset_right = -10.0
+	gizmo_panel.offset_top = 74.0
+	gizmo_panel.offset_bottom = 74.0 + gizmo_size + 6.0
 
-	zoom_controls.offset_top = gizmo_panel.offset_bottom + 8.0
-	zoom_controls.offset_bottom = zoom_controls.offset_top + 84.0
+	zoom_controls.offset_left = -56.0
+	zoom_controls.offset_right = -10.0
+	zoom_controls.offset_top = gizmo_panel.offset_bottom + 10.0
+	zoom_controls.offset_bottom = zoom_controls.offset_top + 136.0
 
-	sym_popover.offset_top = 64.0
-	sym_popover.offset_bottom = 112.0
-	color_popover.offset_top = 64.0
-	color_popover.offset_bottom = 232.0
+	sym_popover.offset_top = 74.0
+	sym_popover.offset_bottom = 126.0
+	color_popover.offset_top = 74.0
+	color_popover.offset_bottom = 248.0
 
-	inspector_panel.offset_left = -minf(256.0, vp_size.x - 16.0)
-	inspector_panel.offset_right = -8.0
-	inspector_panel.offset_top = 64.0
-	inspector_panel.offset_bottom = minf(340.0, vp_size.y * 0.45)
+	inspector_panel.offset_left = -minf(360.0, vp_size.x - 24.0)
+	inspector_panel.offset_right = -10.0
+	inspector_panel.offset_top = 74.0
+	inspector_panel.offset_bottom = 74.0 + minf(520.0, vp_size.y * 0.65)
 
 	projects_home.update_columns(vp_size.x)
 
@@ -694,15 +707,20 @@ func _update_responsive_layout() -> void:
 func _apply_procreate_theme() -> void:
 	var ui_root := $UI
 	var normal_sb := StyleBoxFlat.new()
-	normal_sb.bg_color = Color(0.15, 0.17, 0.22, 0.92)
-	normal_sb.corner_radius_top_left = 10
-	normal_sb.corner_radius_top_right = 10
-	normal_sb.corner_radius_bottom_left = 10
-	normal_sb.corner_radius_bottom_right = 10
-	normal_sb.content_margin_left = 8.0
-	normal_sb.content_margin_right = 8.0
-	normal_sb.content_margin_top = 4.0
-	normal_sb.content_margin_bottom = 4.0
+	normal_sb.bg_color = Color(0.15, 0.17, 0.22, 0.94)
+	normal_sb.border_width_left = 1
+	normal_sb.border_width_top = 1
+	normal_sb.border_width_right = 1
+	normal_sb.border_width_bottom = 1
+	normal_sb.border_color = Color(1, 1, 1, 0.08)
+	normal_sb.corner_radius_top_left = 12
+	normal_sb.corner_radius_top_right = 12
+	normal_sb.corner_radius_bottom_left = 12
+	normal_sb.corner_radius_bottom_right = 12
+	normal_sb.content_margin_left = 10.0
+	normal_sb.content_margin_right = 10.0
+	normal_sb.content_margin_top = 6.0
+	normal_sb.content_margin_bottom = 6.0
 
 	var hover_sb := normal_sb.duplicate()
 	hover_sb.bg_color = Color(0.22, 0.25, 0.32, 0.96)
@@ -780,6 +798,62 @@ func _apply_procreate_theme() -> void:
 	_style_mirror_axis_btn(mirror_x_btn, Color(0.90, 0.27, 0.27))
 	_style_mirror_axis_btn(mirror_y_btn, Color(0.24, 0.78, 0.38))
 	_style_mirror_axis_btn(mirror_z_btn, Color(0.24, 0.55, 0.98))
+	_organize_editor_panels()
+
+
+func _organize_editor_panels() -> void:
+	# TopBar: roomier buttons + clean visual dividers between Project, View, Draw, and Scene/Color groups
+	var top_hbox := $UI/TopBar/HBox as HBoxContainer
+	top_hbox.add_theme_constant_override("separation", 8)
+	projects_btn.custom_minimum_size = Vector2(84, 46)
+	projects_btn.add_theme_font_size_override("font_size", 14)
+	for btn in [more_menu_btn, sym_btn, mode_btn, brush_btn, fill_btn, eraser_btn, parts_btn]:
+		(btn as Control).custom_minimum_size = Vector2(46, 46)
+	color_dot_btn.custom_minimum_size = Vector2(44, 44)
+
+	var sep_draw := VSeparator.new()
+	sep_draw.custom_minimum_size = Vector2(6, 28)
+	sep_draw.modulate = Color(1, 1, 1, 0.22)
+	top_hbox.add_child(sep_draw)
+	top_hbox.move_child(sep_draw, parts_btn.get_index())
+
+	var sep_left := VSeparator.new()
+	sep_left.custom_minimum_size = Vector2(6, 28)
+	sep_left.modulate = Color(1, 1, 1, 0.22)
+	top_hbox.add_child(sep_left)
+	top_hbox.move_child(sep_left, sym_btn.get_index())
+
+	# BrushSidebar: wider, cleaner pill panel with larger touch targets
+	brush_sidebar.offset_left = 12.0
+	brush_sidebar.offset_right = 78.0
+	brush_sidebar.offset_top = -240.0
+	brush_sidebar.offset_bottom = 240.0
+	var side_sb := StyleBoxFlat.new()
+	side_sb.bg_color = Color(0.09, 0.10, 0.135, 0.92)
+	side_sb.border_width_left = 1
+	side_sb.border_width_top = 1
+	side_sb.border_width_right = 1
+	side_sb.border_width_bottom = 1
+	side_sb.border_color = Color(1, 1, 1, 0.12)
+	side_sb.set_corner_radius_all(18)
+	side_sb.content_margin_left = 8.0
+	side_sb.content_margin_right = 8.0
+	side_sb.content_margin_top = 12.0
+	side_sb.content_margin_bottom = 12.0
+	brush_sidebar.add_theme_stylebox_override("panel", side_sb)
+
+	var side_vbox := $UI/BrushSidebar/VBox as VBoxContainer
+	side_vbox.add_theme_constant_override("separation", 10)
+	for s_btn in [pick_btn, undo_btn, redo_btn]:
+		(s_btn as Control).custom_minimum_size = Vector2(46, 44)
+
+	# ZoomControls: larger buttons with clean separation
+	zoom_controls.add_theme_constant_override("separation", 6)
+	zoom_in_btn.custom_minimum_size = Vector2(46, 40)
+	zoom_in_btn.add_theme_font_size_override("font_size", 18)
+	zoom_out_btn.custom_minimum_size = Vector2(46, 40)
+	zoom_out_btn.add_theme_font_size_override("font_size", 18)
+	status_label.add_theme_font_size_override("font_size", 13)
 
 
 func _style_mirror_axis_btn(btn: Button, active_col: Color) -> void:
@@ -984,9 +1058,10 @@ func _refresh_parts_inspector() -> void:
 		card.add_child(row)
 
 		var eye_btn := Button.new()
-		eye_btn.custom_minimum_size = Vector2(52, 32)
+		eye_btn.custom_minimum_size = Vector2(64, 38)
 		var is_vis: bool = p["visible"]
-		eye_btn.text = "Show" if is_vis else "Hide"
+		eye_btn.text = "Shown" if is_vis else "Hidden"
+		eye_btn.add_theme_font_size_override("font_size", 12)
 		eye_btn.add_theme_stylebox_override("normal", vis_sb if is_vis else hid_sb)
 		var t_idx: int = p["target_idx"]
 		var p_idx: int = p["part_idx"]
@@ -995,7 +1070,7 @@ func _refresh_parts_inspector() -> void:
 
 		var info_col := VBoxContainer.new()
 		info_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		info_col.add_theme_constant_override("separation", 1)
+		info_col.add_theme_constant_override("separation", 2)
 		info_col.mouse_filter = Control.MOUSE_FILTER_STOP
 		info_col.gui_input.connect(func(ev: InputEvent):
 			if (ev is InputEventMouseButton and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT and (ev as InputEventMouseButton).pressed) or (ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed):
@@ -1005,7 +1080,7 @@ func _refresh_parts_inspector() -> void:
 
 		var name_lbl := Label.new()
 		name_lbl.text = p["name"]
-		name_lbl.add_theme_font_size_override("font_size", 12)
+		name_lbl.add_theme_font_size_override("font_size", 14)
 		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		name_lbl.modulate = Color.WHITE if is_vis else Color(0.55, 0.56, 0.62)
 		info_col.add_child(name_lbl)
@@ -1013,16 +1088,23 @@ func _refresh_parts_inspector() -> void:
 		var tri_lbl := Label.new()
 		var tc: int = p["tri_count"]
 		tri_lbl.text = ("%d tris" % tc) if tc < 1000 else ("%.1fk tris" % (float(tc) / 1000.0))
-		tri_lbl.add_theme_font_size_override("font_size", 10)
+		tri_lbl.add_theme_font_size_override("font_size", 11)
 		tri_lbl.modulate = Color(0.58, 0.62, 0.7)
 		info_col.add_child(tri_lbl)
 
 		var solo_btn := Button.new()
-		solo_btn.custom_minimum_size = Vector2(44, 32)
+		solo_btn.custom_minimum_size = Vector2(52, 38)
 		solo_btn.text = "Solo"
-		solo_btn.add_theme_font_size_override("font_size", 11)
+		solo_btn.add_theme_font_size_override("font_size", 12)
 		solo_btn.pressed.connect(func(): paint_canvas.solo_part(t_idx, p_idx))
 		row.add_child(solo_btn)
+
+		var zoom_part_btn := Button.new()
+		zoom_part_btn.custom_minimum_size = Vector2(54, 38)
+		zoom_part_btn.text = "Zoom"
+		zoom_part_btn.add_theme_font_size_override("font_size", 12)
+		zoom_part_btn.pressed.connect(func(): _focus_camera_on_part(t_idx, p_idx))
+		row.add_child(zoom_part_btn)
 
 		parts_list.add_child(card)
 
@@ -1038,7 +1120,7 @@ func _on_history_changed() -> void:
 
 
 func _on_auto_save_timeout() -> void:
-	if _is_painting or _mouse_left_down:
+	if _is_painting or _mouse_left_down or _mouse_right_down or _mouse_middle_down or _is_orbiting_touch or orbit_camera.is_moving():
 		_auto_save_timer.start()
 		return
 	_perform_auto_save()
@@ -1352,6 +1434,23 @@ func _update_mode_button() -> void:
 
 func _on_reset_view_pressed() -> void:
 	orbit_camera.reset_view()
+
+
+func _on_focus_zoom_pressed() -> void:
+	if paint_canvas.has_selected_part():
+		var aabb := paint_canvas.get_selected_part_bounds()
+		if aabb.size.length_squared() > 1e-6:
+			var extent := maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z))
+			orbit_camera.focus_on(aabb.get_center(), clampf(extent * 1.35, 0.12, 4.0))
+			return
+	orbit_camera.reset_view()
+
+
+func _focus_camera_on_part(target_idx: int, part_idx: int) -> void:
+	var aabb := paint_canvas.get_part_bounds(target_idx, part_idx)
+	if aabb.size.length_squared() > 1e-6:
+		var extent := maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z))
+		orbit_camera.focus_on(aabb.get_center(), clampf(extent * 1.35, 0.12, 4.0))
 
 
 func _on_gizmo_view_selected(view_name: String) -> void:

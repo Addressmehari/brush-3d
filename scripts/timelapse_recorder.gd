@@ -64,7 +64,7 @@ func get_frame_texture(idx: int) -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
-func capture_stroke_progress(min_interval_ms: int = 85) -> void:
+func capture_stroke_progress(min_interval_ms: int = 180) -> void:
 	if _capture_busy:
 		return
 	var now := Time.get_ticks_msec()

@@ -7,8 +7,8 @@ signal camera_rotated(cam_basis: Basis)
 
 @export var target: Vector3 = Vector3.ZERO
 @export var distance: float = 3.6
-@export var min_distance: float = 1.1
-@export var max_distance: float = 10.0
+@export var min_distance: float = 0.08
+@export var max_distance: float = 14.0
 @export var orbit_sensitivity: float = 0.0065
 @export var pan_sensitivity: float = 0.0022
 @export var touch_orbit_sensitivity: float = 0.0028
@@ -28,13 +28,27 @@ func _ready() -> void:
 	_apply_transform(true)
 
 
+func is_moving() -> bool:
+	return (
+		absf(_target_yaw - _yaw) > 1e-4
+		or absf(_target_pitch - _pitch) > 1e-4
+		or absf(_target_distance - distance) > 1e-4
+		or _target_center.distance_squared_to(target) > 1e-7
+	)
+
+
 func _process(delta: float) -> void:
+	if not is_moving():
+		return
 	var t := clampf(delta * 14.0, 0.0, 1.0)
 	_yaw = lerp_angle(_yaw, _target_yaw, t)
 	_pitch = lerpf(_pitch, _target_pitch, t)
 	distance = lerpf(distance, _target_distance, t)
 	target = target.lerp(_target_center, t)
-	_apply_transform(false)
+	if not is_moving():
+		_apply_transform(true)
+	else:
+		_apply_transform(false)
 
 
 func _apply_transform(immediate: bool) -> void:
@@ -49,6 +63,7 @@ func _apply_transform(immediate: bool) -> void:
 	global_position = target + offset
 	look_at(target, Vector3.UP)
 	if camera:
+		camera.near = clampf(distance * 0.02, 0.004, 0.05)
 		camera_rotated.emit(global_transform.basis)
 
 
@@ -79,6 +94,12 @@ func reset_view() -> void:
 	_target_pitch = 0.42
 	_target_distance = 3.6
 	_target_center = Vector3.ZERO
+
+
+func focus_on(world_pos: Vector3, focus_distance: float = -1.0) -> void:
+	_target_center = world_pos
+	if focus_distance > 0.0:
+		_target_distance = clampf(focus_distance, min_distance, max_distance)
 
 
 func snap_to_view(view_name: String) -> void:

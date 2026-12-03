@@ -644,6 +644,10 @@ func _dab_sphere(center: Vector3, view_dir: Vector3, hit_normal: Vector3) -> voi
 		_visit_stamp += 1
 		var stamp := _visit_stamp
 
+		var any_painted := false
+		var best_fallback_idx := -1
+		var best_fallback_dist_sq := INF
+
 		for gx in range(min_cell.x, max_cell.x + 1):
 			for gy in range(min_cell.y, max_cell.y + 1):
 				for gz in range(min_cell.z, max_cell.z + 1):
@@ -676,6 +680,29 @@ func _dab_sphere(center: Vector3, view_dir: Vector3, hit_normal: Vector3) -> voi
 						if _paint_triangle_texels(img, base_img, texel_pos, tri_texels[ti], bleed_map, center, r, r_sq):
 							(target["tri_mixed"] as PackedByteArray)[ti] = 1
 							modified = true
+							any_painted = true
+						elif r <= 0.014 and not any_painted:
+							for tex_idx in (tri_texels[ti] as PackedInt32Array):
+								var d_sq := texel_pos[tex_idx].distance_squared_to(center)
+								if d_sq < best_fallback_dist_sq:
+									best_fallback_dist_sq = d_sq
+									best_fallback_idx = tex_idx
+
+		# Only if zero texels were hit across the whole target, paint the single closest texel under the micro-tip
+		if not any_painted and r <= 0.014 and best_fallback_idx >= 0 and best_fallback_dist_sq <= 0.000049:
+			var px := best_fallback_idx % TEX_SIZE
+			var py := best_fallback_idx / TEX_SIZE
+			var target_rgb := Color(brush_color.r, brush_color.g, brush_color.b, 1.0)
+			var brush_a := brush_color.a * brush_opacity
+			var final_col: Color
+			if brush_a >= 0.99 and not is_eraser:
+				final_col = target_rgb
+			else:
+				var existing := img.get_pixel(px, py)
+				var dst_col := base_img.get_pixel(px, py) if is_eraser else target_rgb
+				final_col = existing.lerp(dst_col, brush_a)
+			img.set_pixel(px, py, final_col)
+			modified = true
 
 		if modified:
 			target["dirty"] = true
@@ -692,15 +719,9 @@ func _paint_triangle_texels(img: Image, base_img: Image, texel_pos: PackedVector
 	var brush_a := brush_color.a * brush_opacity
 	var erase_mode := is_eraser
 
-	var nearest_tex_idx := -1
-	var nearest_dist_sq := INF
-
 	for tex_idx in owned_texels:
 		var p3d := texel_pos[tex_idx]
 		var dist_sq := p3d.distance_squared_to(center)
-		if dist_sq < nearest_dist_sq:
-			nearest_dist_sq = dist_sq
-			nearest_tex_idx = tex_idx
 		if dist_sq > r_sq:
 			continue
 
@@ -720,25 +741,8 @@ func _paint_triangle_texels(img: Image, base_img: Image, texel_pos: PackedVector
 			final_col = existing.lerp(dst_col, alpha)
 
 		img.set_pixel(px, py, final_col)
-		if bleed_map.has(tex_idx):
+		if (r > 0.015 or alpha >= 0.35) and bleed_map.has(tex_idx):
 			for g_idx in (bleed_map[tex_idx] as PackedInt32Array):
-				img.set_pixel(g_idx % TEX_SIZE, g_idx / TEX_SIZE, final_col)
-		changed = true
-
-	# Sub-texel fallback only for ultra-micro tips so normal strokes never paint stray dots outside radius
-	if not changed and r <= 0.014 and nearest_tex_idx >= 0 and nearest_dist_sq <= 0.000144:
-		var px := nearest_tex_idx % TEX_SIZE
-		var py := nearest_tex_idx / TEX_SIZE
-		var final_col: Color
-		if brush_a >= 0.99 and not erase_mode:
-			final_col = target_rgb
-		else:
-			var existing := img.get_pixel(px, py)
-			var dst_col := base_img.get_pixel(px, py) if erase_mode else target_rgb
-			final_col = existing.lerp(dst_col, brush_a)
-		img.set_pixel(px, py, final_col)
-		if bleed_map.has(nearest_tex_idx):
-			for g_idx in (bleed_map[nearest_tex_idx] as PackedInt32Array):
 				img.set_pixel(g_idx % TEX_SIZE, g_idx / TEX_SIZE, final_col)
 		changed = true
 
@@ -1313,6 +1317,27 @@ func has_selected_part() -> bool:
 	return _selected_target_idx >= 0 and _selected_part_idx >= 0
 
 
+func get_part_bounds(target_idx: int, part_idx: int) -> AABB:
+	if target_idx < 0 or target_idx >= _targets.size():
+		return AABB()
+	var target := _targets[target_idx]
+	var parts: Array = target.get("parts", [])
+	if part_idx < 0 or part_idx >= parts.size():
+		return AABB()
+	var tris: Array[Dictionary] = target["triangles"]
+	var part_tris: PackedInt32Array = parts[part_idx]["tris"]
+	if part_tris.is_empty():
+		return AABB()
+	var bounds: AABB = tris[part_tris[0]]["aabb"]
+	for i in range(1, part_tris.size()):
+		bounds = bounds.merge(tris[part_tris[i]]["aabb"])
+	return bounds
+
+
+func get_selected_part_bounds() -> AABB:
+	return get_part_bounds(_selected_target_idx, _selected_part_idx)
+
+
 func deselect_part() -> void:
 	if _selected_target_idx == -1 and _selected_part_idx == -1:
 		return
@@ -1443,6 +1468,34 @@ func solo_part(target_idx: int, part_idx: int) -> void:
 	parts_changed.emit()
 
 
+func _rebuild_target_collider(target: Dictionary, mesh_for_col: Mesh) -> void:
+	var mi: MeshInstance3D = target["mesh_instance"]
+	var old_col_shape: CollisionShape3D = target["col_shape"]
+	if old_col_shape != null:
+		var old_body := old_col_shape.get_parent()
+		if old_body != null:
+			_colliders.erase(old_body.get_instance_id())
+			mi.remove_child(old_body)
+			old_body.queue_free()
+
+	var body := StaticBody3D.new()
+	body.name = "PaintCollider"
+	var col_shape := CollisionShape3D.new()
+	var trimesh := mesh_for_col.create_trimesh_shape() if mesh_for_col != null else null
+	if trimesh != null:
+		trimesh.backface_collision = true
+		col_shape.shape = trimesh
+	else:
+		col_shape.disabled = true
+	body.add_child(col_shape)
+	mi.add_child(body)
+
+	var target_idx := _targets.find(target)
+	if target_idx >= 0:
+		_colliders[body.get_instance_id()] = target_idx
+	target["col_shape"] = col_shape
+
+
 func _apply_target_visibility(target: Dictionary) -> void:
 	var mi: MeshInstance3D = target["mesh_instance"]
 	var col_shape: CollisionShape3D = target["col_shape"]
@@ -1456,17 +1509,14 @@ func _apply_target_visibility(target: Dictionary) -> void:
 
 	if vis_count == 0:
 		mi.visible = false
-		col_shape.disabled = true
+		if col_shape:
+			col_shape.disabled = true
 		return
 
 	mi.visible = true
 	if vis_count == parts.size():
 		mi.mesh = full_mesh
-		var trimesh := full_mesh.create_trimesh_shape()
-		if trimesh != null:
-			trimesh.backface_collision = true
-			col_shape.shape = trimesh
-		col_shape.disabled = false
+		_rebuild_target_collider(target, full_mesh)
 		return
 
 	# Build partial ArrayMesh containing only visible islands
@@ -1502,14 +1552,7 @@ func _apply_target_visibility(target: Dictionary) -> void:
 	var vis_mesh := ArrayMesh.new()
 	vis_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mi.mesh = vis_mesh
-
-	var trimesh := vis_mesh.create_trimesh_shape()
-	if trimesh != null:
-		trimesh.backface_collision = true
-		col_shape.shape = trimesh
-		col_shape.disabled = false
-	else:
-		col_shape.disabled = true
+	_rebuild_target_collider(target, vis_mesh)
 
 
 static func _build_proj_cache(tris: Array[Dictionary], tex_size: int) -> Dictionary:
