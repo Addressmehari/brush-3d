@@ -427,12 +427,25 @@ func _on_custom_color_changed(col: Color) -> void:
 	_select_color(col, -1)
 
 
+const MIN_BRUSH_RADIUS := 0.003
+const MAX_BRUSH_RADIUS := 0.45
+
+func _slider_norm_to_radius(norm: float) -> float:
+	return lerpf(MIN_BRUSH_RADIUS, MAX_BRUSH_RADIUS, pow(clampf(norm, 0.0, 1.0), 2.2))
+
+
+func _radius_to_slider_norm(r: float) -> float:
+	var t := clampf((r - MIN_BRUSH_RADIUS) / (MAX_BRUSH_RADIUS - MIN_BRUSH_RADIUS), 0.0, 1.0)
+	return pow(t, 1.0 / 2.2)
+
+
 func _on_radius_changed(val: float) -> void:
-	paint_canvas.set_brush_radius(val)
+	var actual_r := _slider_norm_to_radius(val)
+	paint_canvas.set_brush_radius(actual_r)
 	if _slider_hud and _slider_hud.visible and _active_hud_slider == _smooth_radius_slider:
 		_update_slider_hud(true)
 	if status_label and not _active_project_name.is_empty():
-		status_label.text = "Brush Size: %.2f" % val
+		status_label.text = "Brush Size: %.3f" % actual_r
 
 
 func _on_opacity_changed(val: float) -> void:
@@ -455,7 +468,7 @@ func _upgrade_brush_sliders() -> void:
 	_smooth_radius_slider.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_smooth_radius_slider.accent_color = Color(0.24, 0.55, 0.98, 1.0)
 	_smooth_radius_slider.is_opacity_mode = false
-	_smooth_radius_slider.setup(radius_slider.min_value, radius_slider.max_value, radius_slider.value)
+	_smooth_radius_slider.setup(0.0, 1.0, _radius_to_slider_norm(radius_slider.value))
 	vbox.add_child(_smooth_radius_slider)
 	vbox.move_child(_smooth_radius_slider, r_idx)
 
@@ -553,7 +566,8 @@ func _update_slider_hud(is_size: bool) -> void:
 
 	var fine_tag := " • Fine" if _active_hud_slider.is_precision_mode else ""
 	if is_size:
-		_slider_hud_label.text = "Size %d%%%s" % [int(round(norm * 100.0)), fine_tag]
+		var pct := int(round(norm * 100.0))
+		_slider_hud_label.text = ("Micro %d%%%s" if norm < 0.2 else "Size %d%%%s") % [pct, fine_tag]
 	else:
 		_slider_hud_label.text = "Opacity %d%%%s" % [int(round(_smooth_opacity_slider.value * 100.0)), fine_tag]
 

@@ -107,7 +107,7 @@ func set_brush_color(c: Color) -> void:
 
 
 func set_brush_radius(r: float) -> void:
-	brush_radius = clampf(r, 0.02, 0.6)
+	brush_radius = clampf(r, 0.003, 0.6)
 	if _cursor_mesh:
 		_cursor_mesh.scale = Vector3.ONE * brush_radius
 
@@ -572,7 +572,7 @@ func paint_at_screen_pos(camera: Camera3D, screen_pos: Vector2, is_continuation:
 		_has_mid = true
 	else:
 		var jump_dist := hit_pos.distance_to(_last_hit_pos)
-		if jump_dist > maxf(brush_radius * 5.0, 0.45):
+		if jump_dist > maxf(brush_radius * 6.0, 0.35):
 			_dab_symmetrical(hit_pos, view_dir, hit_normal)
 			_prev_mid_pos = hit_pos
 			_has_mid = true
@@ -580,9 +580,9 @@ func paint_at_screen_pos(camera: Camera3D, screen_pos: Vector2, is_continuation:
 			var mid := (_last_hit_pos + hit_pos) * 0.5
 			var start_p := _prev_mid_pos if _has_mid else _last_hit_pos
 			var curve_len := start_p.distance_to(_last_hit_pos) + _last_hit_pos.distance_to(mid)
-			var step := maxf(brush_radius * 0.36, 0.016)
+			var step := maxf(brush_radius * 0.32, 0.0015)
 			if curve_len > step:
-				var max_steps := 6 if (OS.has_feature("mobile") or OS.has_feature("android")) else 10
+				var max_steps := 20 if (OS.has_feature("mobile") or OS.has_feature("android")) else 32
 				var steps := mini(int(ceil(curve_len / step)), max_steps)
 				for s in range(1, steps + 1):
 					var t := float(s) / float(steps)
@@ -686,9 +686,15 @@ func _paint_triangle_texels(img: Image, base_img: Image, texel_pos: PackedVector
 	var brush_a := brush_color.a * brush_opacity
 	var erase_mode := is_eraser
 
+	var nearest_tex_idx := -1
+	var nearest_dist_sq := INF
+
 	for tex_idx in owned_texels:
 		var p3d := texel_pos[tex_idx]
 		var dist_sq := p3d.distance_squared_to(center)
+		if dist_sq < nearest_dist_sq:
+			nearest_dist_sq = dist_sq
+			nearest_tex_idx = tex_idx
 		if dist_sq > r_sq:
 			continue
 
@@ -710,6 +716,23 @@ func _paint_triangle_texels(img: Image, base_img: Image, texel_pos: PackedVector
 		img.set_pixel(px, py, final_col)
 		if bleed_map.has(tex_idx):
 			for g_idx in (bleed_map[tex_idx] as PackedInt32Array):
+				img.set_pixel(g_idx % TEX_SIZE, g_idx / TEX_SIZE, final_col)
+		changed = true
+
+	# Sub-texel fallback for ultra-micro tips so strokes never drop pixels on 512px textures
+	if not changed and nearest_tex_idx >= 0 and nearest_dist_sq <= maxf(r_sq * 2.5, 0.000144):
+		var px := nearest_tex_idx % TEX_SIZE
+		var py := nearest_tex_idx / TEX_SIZE
+		var final_col: Color
+		if brush_a >= 0.99 and not erase_mode:
+			final_col = target_rgb
+		else:
+			var existing := img.get_pixel(px, py)
+			var dst_col := base_img.get_pixel(px, py) if erase_mode else target_rgb
+			final_col = existing.lerp(dst_col, brush_a)
+		img.set_pixel(px, py, final_col)
+		if bleed_map.has(nearest_tex_idx):
+			for g_idx in (bleed_map[nearest_tex_idx] as PackedInt32Array):
 				img.set_pixel(g_idx % TEX_SIZE, g_idx / TEX_SIZE, final_col)
 		changed = true
 
