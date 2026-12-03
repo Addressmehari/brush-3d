@@ -83,6 +83,7 @@ static func save_project(project_id: String, display_name: String, model_root: N
 	var safe_id := sanitize_id(project_id)
 	var path := "%s/%s.b3d" % [PROJECTS_DIR, safe_id]
 
+	_clear_scene_paths(model_root)
 	var export_root := model_root.duplicate()
 	_strip_paint_colliders(export_root)
 
@@ -210,6 +211,13 @@ static func delete_project(project_id: String) -> bool:
 	if FileAccess.file_exists(path):
 		return DirAccess.remove_absolute(path) == OK
 	return false
+
+
+static func _clear_scene_paths(node: Node) -> void:
+	if not node.scene_file_path.is_empty():
+		node.scene_file_path = ""
+	for child in node.get_children():
+		_clear_scene_paths(child)
 
 
 static func _strip_paint_colliders(node: Node) -> void:

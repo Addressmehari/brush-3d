@@ -212,7 +212,7 @@ static func create_sample_model(kind: String = "sphere") -> Node3D:
 				frame_root = imp["node"] as Node3D
 		if frame_root != null:
 			frame_root.name = "Sample_frame"
-			prepare_and_normalize_model(frame_root)
+			frame_root.scene_file_path = ""
 			return frame_root
 
 	var root := Node3D.new()
@@ -256,6 +256,8 @@ static func create_sample_model(kind: String = "sphere") -> Node3D:
 
 
 static func _normalize_model(root: Node3D) -> void:
+	if root.get_node_or_null("ModelPivot") != null:
+		return
 	var meshes := _collect_meshes(root)
 	if meshes.is_empty():
 		return

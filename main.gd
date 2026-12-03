@@ -146,6 +146,12 @@ var _loading_title_label: Label
 var _loading_step_label: Label
 var _loading_progress: ProgressBar
 var _loading_percent_label: Label
+var _smooth_radius_slider: SmoothVerticalSlider
+var _smooth_opacity_slider: SmoothVerticalSlider
+var _slider_hud: PanelContainer
+var _slider_hud_dot: Panel
+var _slider_hud_label: Label
+var _active_hud_slider: SmoothVerticalSlider = null
 
 
 func _ready() -> void:
@@ -300,8 +306,8 @@ func _ready() -> void:
 	mirror_z_btn.toggled.connect(func(on: bool): _on_mirror_toggled("z", on))
 
 	# Wire brush controls
-	radius_slider.value_changed.connect(_on_radius_changed)
-	opacity_slider.value_changed.connect(_on_opacity_changed)
+	_upgrade_brush_sliders()
+	_build_slider_hud()
 	hardness_slider.value_changed.connect(_on_hardness_changed)
 	custom_color_btn.color_changed.connect(_on_custom_color_changed)
 
@@ -331,8 +337,8 @@ func _ready() -> void:
 
 	_build_color_swatches()
 	_select_color(PALETTE_COLORS[0], 0)
-	_on_radius_changed(radius_slider.value)
-	_on_opacity_changed(opacity_slider.value)
+	_on_radius_changed(_smooth_radius_slider.value if _smooth_radius_slider else radius_slider.value)
+	_on_opacity_changed(_smooth_opacity_slider.value if _smooth_opacity_slider else opacity_slider.value)
 	_on_hardness_changed(hardness_slider.value)
 	_update_mode_button()
 	_update_history_buttons()
@@ -380,6 +386,8 @@ func _build_color_swatches() -> void:
 func _select_color(col: Color, active_idx: int) -> void:
 	paint_canvas.set_brush_color(col)
 	custom_color_btn.color = col
+	if _smooth_opacity_slider:
+		_smooth_opacity_slider.accent_color = col
 
 	var dot_sb := StyleBoxFlat.new()
 	dot_sb.bg_color = col
@@ -421,14 +429,147 @@ func _on_custom_color_changed(col: Color) -> void:
 
 func _on_radius_changed(val: float) -> void:
 	paint_canvas.set_brush_radius(val)
+	if _slider_hud and _slider_hud.visible and _active_hud_slider == _smooth_radius_slider:
+		_update_slider_hud(true)
 	if status_label and not _active_project_name.is_empty():
 		status_label.text = "Brush Size: %.2f" % val
 
 
 func _on_opacity_changed(val: float) -> void:
 	paint_canvas.set_brush_opacity(val)
+	if _slider_hud and _slider_hud.visible and _active_hud_slider == _smooth_opacity_slider:
+		_update_slider_hud(false)
 	if status_label and not _active_project_name.is_empty():
 		status_label.text = "Opacity: %d%%" % int(round(val * 100.0))
+
+
+func _upgrade_brush_sliders() -> void:
+	var vbox := radius_slider.get_parent()
+	var r_idx := radius_slider.get_index()
+	radius_slider.visible = false
+
+	_smooth_radius_slider = SmoothVerticalSlider.new()
+	_smooth_radius_slider.name = "SmoothRadiusSlider"
+	_smooth_radius_slider.custom_minimum_size = Vector2(38, 125)
+	_smooth_radius_slider.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_smooth_radius_slider.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_smooth_radius_slider.accent_color = Color(0.24, 0.55, 0.98, 1.0)
+	_smooth_radius_slider.is_opacity_mode = false
+	_smooth_radius_slider.setup(radius_slider.min_value, radius_slider.max_value, radius_slider.value)
+	vbox.add_child(_smooth_radius_slider)
+	vbox.move_child(_smooth_radius_slider, r_idx)
+
+	var o_idx := opacity_slider.get_index()
+	opacity_slider.visible = false
+
+	_smooth_opacity_slider = SmoothVerticalSlider.new()
+	_smooth_opacity_slider.name = "SmoothOpacitySlider"
+	_smooth_opacity_slider.custom_minimum_size = Vector2(38, 125)
+	_smooth_opacity_slider.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_smooth_opacity_slider.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_smooth_opacity_slider.accent_color = PALETTE_COLORS[0]
+	_smooth_opacity_slider.is_opacity_mode = true
+	_smooth_opacity_slider.setup(opacity_slider.min_value, opacity_slider.max_value, opacity_slider.value)
+	vbox.add_child(_smooth_opacity_slider)
+	vbox.move_child(_smooth_opacity_slider, o_idx)
+
+	_smooth_radius_slider.value_changed.connect(_on_radius_changed)
+	_smooth_opacity_slider.value_changed.connect(_on_opacity_changed)
+	_smooth_radius_slider.drag_started.connect(func(): _show_slider_hud(_smooth_radius_slider, true))
+	_smooth_radius_slider.drag_ended.connect(_hide_slider_hud)
+	_smooth_opacity_slider.drag_started.connect(func(): _show_slider_hud(_smooth_opacity_slider, false))
+	_smooth_opacity_slider.drag_ended.connect(_hide_slider_hud)
+
+
+func _build_slider_hud() -> void:
+	_slider_hud = PanelContainer.new()
+	_slider_hud.name = "SliderHUD"
+	_slider_hud.visible = false
+	_slider_hud.z_index = 90
+	_slider_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.10, 0.115, 0.155, 0.96)
+	sb.border_width_left = 1
+	sb.border_width_top = 1
+	sb.border_width_right = 1
+	sb.border_width_bottom = 1
+	sb.border_color = Color(1, 1, 1, 0.16)
+	sb.set_corner_radius_all(14)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 14
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	_slider_hud.add_theme_stylebox_override("panel", sb)
+
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 10)
+	_slider_hud.add_child(hbox)
+
+	var dot_holder := CenterContainer.new()
+	dot_holder.custom_minimum_size = Vector2(34, 34)
+	hbox.add_child(dot_holder)
+
+	_slider_hud_dot = Panel.new()
+	_slider_hud_dot.custom_minimum_size = Vector2(18, 18)
+	_slider_hud_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dot_holder.add_child(_slider_hud_dot)
+
+	_slider_hud_label = Label.new()
+	_slider_hud_label.text = "Size 25%"
+	_slider_hud_label.add_theme_font_size_override("font_size", 13)
+	hbox.add_child(_slider_hud_label)
+
+	$UI.add_child(_slider_hud)
+
+
+func _show_slider_hud(slider: SmoothVerticalSlider, is_size: bool) -> void:
+	_active_hud_slider = slider
+	_update_slider_hud(is_size)
+	var rect := slider.get_global_rect()
+	_slider_hud.global_position = Vector2(rect.end.x + 14.0, rect.get_center().y - 24.0)
+	_slider_hud.modulate.a = 1.0
+	_slider_hud.visible = true
+
+
+func _update_slider_hud(is_size: bool) -> void:
+	if _active_hud_slider == null:
+		return
+	var norm := _smooth_radius_slider.get_normalized()
+	var dot_sz := lerpf(6.0, 30.0, norm)
+	_slider_hud_dot.custom_minimum_size = Vector2(dot_sz, dot_sz)
+
+	var dot_sb := StyleBoxFlat.new()
+	var col := paint_canvas.brush_color
+	col.a = _smooth_opacity_slider.value
+	dot_sb.bg_color = col
+	dot_sb.set_corner_radius_all(int(ceil(dot_sz * 0.5)))
+	dot_sb.border_width_left = 1
+	dot_sb.border_width_top = 1
+	dot_sb.border_width_right = 1
+	dot_sb.border_width_bottom = 1
+	dot_sb.border_color = Color(1, 1, 1, 0.35)
+	_slider_hud_dot.add_theme_stylebox_override("panel", dot_sb)
+
+	var fine_tag := " • Fine" if _active_hud_slider.is_precision_mode else ""
+	if is_size:
+		_slider_hud_label.text = "Size %d%%%s" % [int(round(norm * 100.0)), fine_tag]
+	else:
+		_slider_hud_label.text = "Opacity %d%%%s" % [int(round(_smooth_opacity_slider.value * 100.0)), fine_tag]
+
+
+func _hide_slider_hud() -> void:
+	_active_hud_slider = null
+	if _slider_hud == null or not _slider_hud.visible:
+		return
+	var tw := create_tween()
+	tw.set_trans(Tween.TRANS_CUBIC)
+	tw.set_ease(Tween.EASE_OUT)
+	tw.tween_property(_slider_hud, "modulate:a", 0.0, 0.14)
+	tw.tween_callback(func():
+		if _active_hud_slider == null:
+			_slider_hud.visible = false
+	)
 
 
 func _on_hardness_changed(val: float) -> void:
@@ -1666,9 +1807,10 @@ func _on_resolution_chosen(tex_size: int) -> void:
 
 
 func _set_active_model(model: Node3D, display_name: String, tex_size: int = 0, preserve_existing_uvs: bool = false) -> void:
-	if _current_model != null:
-		_current_model.queue_free()
-		_current_model = null
+	for child in model_container.get_children():
+		model_container.remove_child(child)
+		child.queue_free()
+	_current_model = null
 
 	_current_model = model
 	model_container.add_child(_current_model)
