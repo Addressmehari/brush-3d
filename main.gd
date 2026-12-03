@@ -224,7 +224,7 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_update_responsive_layout)
 
 	_auto_save_timer = Timer.new()
-	_auto_save_timer.wait_time = 4.0 if (OS.has_feature("mobile") or OS.has_feature("android")) else 2.5
+	_auto_save_timer.wait_time = 1.0
 	_auto_save_timer.one_shot = true
 	_auto_save_timer.timeout.connect(_on_auto_save_timeout)
 	add_child(_auto_save_timer)
@@ -870,7 +870,7 @@ func _perform_auto_save() -> void:
 		return
 	var thumb := _capture_thumbnail()
 	var filter_str := "nearest" if paint_canvas.use_nearest_filter else "linear"
-	var res := ProjectStorage.save_project(_active_project_id, _active_project_name, _current_model, paint_canvas.get_base_images(), thumb, _active_tex_size, filter_str)
+	var res := ProjectStorage.save_project(_active_project_id, _active_project_name, _current_model, paint_canvas.get_base_images(), thumb, _active_tex_size, filter_str, paint_canvas.get_painted_images())
 	if res["ok"]:
 		_project_dirty = false
 		status_label.text = "%s • Saved" % _active_project_name
@@ -923,11 +923,14 @@ func _on_load_project(project_id: String) -> void:
 	_update_loading_screen("Building UV charts & 3D texel cache...", 60.0)
 	await get_tree().process_frame
 
+	var paint_imgs: Array[Image] = res.get("paint_images", [])
 	_show_editor_ui()
-	_set_active_model(res["node"], "%s • Saved" % _active_project_name, saved_tex)
+	_set_active_model(res["node"], "%s • Saved" % _active_project_name, saved_tex, not paint_imgs.is_empty())
 	var base_imgs: Array[Image] = res["base_images"]
 	if not base_imgs.is_empty():
 		paint_canvas.set_base_images(base_imgs)
+	if not paint_imgs.is_empty():
+		paint_canvas.set_painted_images(paint_imgs)
 
 	_update_loading_screen("Opening editor...", 100.0)
 	await get_tree().process_frame
@@ -1662,7 +1665,7 @@ func _on_resolution_chosen(tex_size: int) -> void:
 		_hide_loading_screen()
 
 
-func _set_active_model(model: Node3D, display_name: String, tex_size: int = 0) -> void:
+func _set_active_model(model: Node3D, display_name: String, tex_size: int = 0, preserve_existing_uvs: bool = false) -> void:
 	if _current_model != null:
 		_current_model.queue_free()
 		_current_model = null
@@ -1670,7 +1673,7 @@ func _set_active_model(model: Node3D, display_name: String, tex_size: int = 0) -
 	_current_model = model
 	model_container.add_child(_current_model)
 	ModelImporter.prepare_and_normalize_model(_current_model)
-	paint_canvas.setup_model(_current_model, tex_size)
+	paint_canvas.setup_model(_current_model, tex_size, preserve_existing_uvs)
 	orbit_camera.reset_view()
 	status_label.text = display_name
 

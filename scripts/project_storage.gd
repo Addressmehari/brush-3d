@@ -78,7 +78,7 @@ static func _read_project_metadata(path: String, fallback_id: String) -> Diction
 	return info
 
 
-static func save_project(project_id: String, display_name: String, model_root: Node3D, base_images: Array[Image], thumb_img: Image = null, tex_size: int = 512, filter_mode: String = "nearest") -> Dictionary:
+static func save_project(project_id: String, display_name: String, model_root: Node3D, base_images: Array[Image], thumb_img: Image = null, tex_size: int = 512, filter_mode: String = "nearest", paint_images: Array[Image] = []) -> Dictionary:
 	_ensure_dir()
 	var safe_id := sanitize_id(project_id)
 	var path := "%s/%s.b3d" % [PROJECTS_DIR, safe_id]
@@ -130,6 +130,14 @@ static func save_project(project_id: String, display_name: String, model_root: N
 		zip.write_file(img.save_png_to_buffer())
 		zip.close_file()
 
+	for i in range(paint_images.size()):
+		var p_img := paint_images[i]
+		if p_img == null:
+			continue
+		zip.start_file("paint_%d.png" % i)
+		zip.write_file(p_img.save_png_to_buffer())
+		zip.close_file()
+
 	zip.close()
 	return {"ok": true, "id": safe_id, "name": meta["name"], "error": ""}
 
@@ -170,6 +178,17 @@ static func load_project(project_id: String) -> Dictionary:
 		else:
 			base_imgs.append(null)
 		idx += 1
+
+	var paint_imgs: Array[Image] = []
+	var pidx := 0
+	while reader.file_exists("paint_%d.png" % pidx):
+		var png := reader.read_file("paint_%d.png" % pidx)
+		var img := Image.new()
+		if img.load_png_from_buffer(png) == OK:
+			paint_imgs.append(img)
+		else:
+			paint_imgs.append(null)
+		pidx += 1
 	reader.close()
 
 	var gltf := GLTFDocument.new()
@@ -182,7 +201,7 @@ static func load_project(project_id: String) -> Dictionary:
 	if root == null:
 		return {"ok": false, "error": "Failed to generate project scene"}
 
-	return {"ok": true, "id": safe_id, "name": display_name, "tex_size": tex_size, "filter_mode": filter_mode, "node": root, "base_images": base_imgs, "error": ""}
+	return {"ok": true, "id": safe_id, "name": display_name, "tex_size": tex_size, "filter_mode": filter_mode, "node": root, "base_images": base_imgs, "paint_images": paint_imgs, "error": ""}
 
 
 static func delete_project(project_id: String) -> bool:

@@ -158,7 +158,30 @@ func get_painted_images() -> Array[Image]:
 func set_base_images(imgs: Array[Image]) -> void:
 	for i in range(mini(imgs.size(), _targets.size())):
 		if imgs[i] != null:
-			(_targets[i]["base_image"] as Image).copy_from(imgs[i])
+			var src := imgs[i].duplicate()
+			if src.is_compressed():
+				src.decompress()
+			if src.get_format() != Image.FORMAT_RGBA8:
+				src.convert(Image.FORMAT_RGBA8)
+			if src.get_width() != TEX_SIZE or src.get_height() != TEX_SIZE:
+				src.resize(TEX_SIZE, TEX_SIZE, Image.INTERPOLATE_NEAREST)
+			(_targets[i]["base_image"] as Image).copy_from(src)
+
+
+func set_painted_images(imgs: Array[Image]) -> void:
+	for i in range(mini(imgs.size(), _targets.size())):
+		if imgs[i] != null and not imgs[i].is_empty():
+			var src := imgs[i].duplicate()
+			if src.is_compressed():
+				src.decompress()
+			if src.get_format() != Image.FORMAT_RGBA8:
+				src.convert(Image.FORMAT_RGBA8)
+			if src.get_width() != TEX_SIZE or src.get_height() != TEX_SIZE:
+				src.resize(TEX_SIZE, TEX_SIZE, Image.INTERPOLATE_NEAREST)
+			var dst_img: Image = _targets[i]["image"]
+			dst_img.copy_from(src)
+			(_targets[i]["texture"] as ImageTexture).update(dst_img)
+			(_targets[i]["tri_mixed"] as PackedByteArray).fill(1)
 
 
 func _update_cursor_color() -> void:
@@ -242,7 +265,7 @@ func _push_undo_entry(entry: Array) -> void:
 	history_changed.emit()
 
 
-func setup_model(model_root: Node3D, custom_tex_size: int = 0) -> void:
+func setup_model(model_root: Node3D, custom_tex_size: int = 0, preserve_existing_uvs: bool = false) -> void:
 	if custom_tex_size > 0:
 		TEX_SIZE = clampi(custom_tex_size, 128, 2048)
 	else:
@@ -274,9 +297,11 @@ func setup_model(model_root: Node3D, custom_tex_size: int = 0) -> void:
 
 		var existing_tex := _extract_existing_albedo_texture(mi)
 		var old_mesh := mi.mesh
-		var rebuilt_atlas := (existing_tex == null) or ModelImporter._mesh_needs_atlas_uvs(old_mesh, TEX_SIZE)
-		# Force non-overlapping atlas UVs when untextured or when existing UVs overlap/are invalid
-		mi.mesh = ModelImporter.ensure_uvs_on_mesh(old_mesh, existing_tex == null, TEX_SIZE)
+		var rebuilt_atlas := false
+		if not preserve_existing_uvs:
+			rebuilt_atlas = (existing_tex == null) or ModelImporter._mesh_needs_atlas_uvs(old_mesh, TEX_SIZE)
+			# Force non-overlapping atlas UVs when untextured or when existing UVs overlap/are invalid
+			mi.mesh = ModelImporter.ensure_uvs_on_mesh(old_mesh, existing_tex == null, TEX_SIZE)
 
 		# Create collision for raycasting
 		var body := StaticBody3D.new()
