@@ -136,6 +136,16 @@ var _import_url_input: LineEdit
 var _import_status_label: Label
 var _http_request: HTTPRequest
 var _http_target_path: String = ""
+var _uv_modal: PanelContainer
+var _uv_mesh_option: OptionButton
+var _uv_mode_option: OptionButton
+var _uv_info_label: Label
+var _uv_tex_rect: TextureRect
+var _loading_overlay: ColorRect
+var _loading_title_label: Label
+var _loading_step_label: Label
+var _loading_progress: ProgressBar
+var _loading_percent_label: Label
 
 
 func _ready() -> void:
@@ -184,6 +194,7 @@ func _ready() -> void:
 	more_popup.add_item("Export GLB", 2)
 	more_popup.add_item("Reset Camera View", 3)
 	more_popup.add_item("Settings...", 6)
+	more_popup.add_item("View UV & Charts...", 7)
 	more_popup.add_separator()
 	more_popup.add_item("Clear All Paint", 4)
 	more_popup.add_item("Hide UI (Full Screen)", 5)
@@ -237,6 +248,8 @@ func _ready() -> void:
 	_http_request.request_completed.connect(_on_http_import_completed)
 	add_child(_http_request)
 	_build_android_import_modal()
+	_build_uv_modal()
+	_build_loading_screen()
 
 	# Wire ProjectsHome & ResolutionModal buttons
 	res_128_btn.pressed.connect(func(): _on_resolution_chosen(128))
@@ -440,6 +453,8 @@ func _on_more_menu_selected(id: int) -> void:
 		6:
 			_sync_settings_ui()
 			_fade_in_control(settings_modal, 0.14)
+		7:
+			_open_uv_modal()
 
 
 func _sync_settings_ui() -> void:
@@ -888,8 +903,12 @@ func _notification(what: int) -> void:
 
 
 func _on_load_project(project_id: String) -> void:
+	_show_loading_screen("Opening Project", "Reading saved project data...", 15.0)
+	await get_tree().process_frame
+
 	var res := ProjectStorage.load_project(project_id)
 	if not res["ok"]:
+		_hide_loading_screen()
 		return
 	_active_project_id = res["id"]
 	_active_project_name = res["name"]
@@ -900,11 +919,19 @@ func _on_load_project(project_id: String) -> void:
 	paint_canvas.set_texture_filter_mode(saved_filter != "linear")
 	_sync_settings_ui()
 	_project_dirty = false
+
+	_update_loading_screen("Building UV charts & 3D texel cache...", 60.0)
+	await get_tree().process_frame
+
 	_show_editor_ui()
 	_set_active_model(res["node"], "%s • Saved" % _active_project_name, saved_tex)
 	var base_imgs: Array[Image] = res["base_images"]
 	if not base_imgs.is_empty():
 		paint_canvas.set_base_images(base_imgs)
+
+	_update_loading_screen("Opening editor...", 100.0)
+	await get_tree().process_frame
+	_hide_loading_screen()
 
 
 func _create_new_sample_project(kind: String) -> void:
@@ -1270,6 +1297,239 @@ func _build_android_import_modal() -> void:
 	$UI.add_child(_import_modal)
 
 
+func _build_uv_modal() -> void:
+	_uv_modal = PanelContainer.new()
+	_uv_modal.name = "UVPreviewModal"
+	_uv_modal.visible = false
+	_uv_modal.z_index = 100
+	_uv_modal.anchor_left = 0.5
+	_uv_modal.anchor_top = 0.5
+	_uv_modal.anchor_right = 0.5
+	_uv_modal.anchor_bottom = 0.5
+	_uv_modal.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_uv_modal.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_uv_modal.custom_minimum_size = Vector2(420, 480)
+	_uv_modal.offset_left = -220
+	_uv_modal.offset_top = -250
+	_uv_modal.offset_right = 220
+	_uv_modal.offset_bottom = 250
+
+	var panel_sb := StyleBoxFlat.new()
+	panel_sb.bg_color = Color(0.10, 0.115, 0.155, 0.98)
+	panel_sb.border_width_left = 1
+	panel_sb.border_width_top = 1
+	panel_sb.border_width_right = 1
+	panel_sb.border_width_bottom = 1
+	panel_sb.border_color = Color(1, 1, 1, 0.14)
+	panel_sb.corner_radius_top_left = 14
+	panel_sb.corner_radius_top_right = 14
+	panel_sb.corner_radius_bottom_left = 14
+	panel_sb.corner_radius_bottom_right = 14
+	panel_sb.content_margin_left = 14
+	panel_sb.content_margin_right = 14
+	panel_sb.content_margin_top = 14
+	panel_sb.content_margin_bottom = 14
+	_uv_modal.add_theme_stylebox_override("panel", panel_sb)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 8)
+	_uv_modal.add_child(vbox)
+
+	var header := HBoxContainer.new()
+	vbox.add_child(header)
+
+	var title := Label.new()
+	title.text = "UV & Charts Viewer"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 16)
+	header.add_child(title)
+
+	var close_btn := Button.new()
+	close_btn.text = "Close"
+	close_btn.pressed.connect(func(): _uv_modal.visible = false)
+	header.add_child(close_btn)
+
+	var controls_row := HBoxContainer.new()
+	controls_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(controls_row)
+
+	_uv_mesh_option = OptionButton.new()
+	_uv_mesh_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_uv_mesh_option.item_selected.connect(func(_idx: int): _refresh_uv_preview())
+	controls_row.add_child(_uv_mesh_option)
+
+	_uv_mode_option = OptionButton.new()
+	_uv_mode_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_uv_mode_option.add_item("Charts + Wireframe", 0)
+	_uv_mode_option.add_item("Paint + Wireframe", 1)
+	_uv_mode_option.add_item("Painted Texture", 2)
+	_uv_mode_option.item_selected.connect(func(_idx: int): _refresh_uv_preview())
+	controls_row.add_child(_uv_mode_option)
+
+	_uv_info_label = Label.new()
+	_uv_info_label.text = ""
+	_uv_info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_uv_info_label.add_theme_font_size_override("font_size", 12)
+	_uv_info_label.modulate = Color(0.75, 0.80, 0.88)
+	vbox.add_child(_uv_info_label)
+
+	var tex_bg := ColorRect.new()
+	tex_bg.color = Color(0.07, 0.08, 0.10, 1.0)
+	tex_bg.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tex_bg.custom_minimum_size = Vector2(360, 360)
+	vbox.add_child(tex_bg)
+
+	_uv_tex_rect = TextureRect.new()
+	_uv_tex_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_uv_tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_uv_tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_uv_tex_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	tex_bg.add_child(_uv_tex_rect)
+
+	$UI.add_child(_uv_modal)
+
+
+func _open_uv_modal() -> void:
+	if _uv_modal == null:
+		return
+	_uv_mesh_option.clear()
+	var names := paint_canvas.get_uv_target_names()
+	for n in names:
+		_uv_mesh_option.add_item(n)
+	_uv_mesh_option.visible = names.size() > 1
+	_refresh_uv_preview()
+	_fade_in_control(_uv_modal, 0.14)
+
+
+func _refresh_uv_preview() -> void:
+	var target_idx := maxi(_uv_mesh_option.selected, 0)
+	var mode := maxi(_uv_mode_option.selected, 0)
+	var res := paint_canvas.generate_uv_preview_image(target_idx, mode)
+	var img: Image = res["image"]
+	if img != null:
+		_uv_tex_rect.texture = ImageTexture.create_from_image(img)
+	else:
+		_uv_tex_rect.texture = null
+	_uv_info_label.text = "Charts: %d  •  Tris: %d  •  %dx%d" % [
+		res["chart_count"],
+		res["tri_count"],
+		res["tex_size"],
+		res["tex_size"]
+	]
+
+
+func _build_loading_screen() -> void:
+	_loading_overlay = ColorRect.new()
+	_loading_overlay.name = "LoadingOverlay"
+	_loading_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_loading_overlay.color = Color(0.055, 0.065, 0.09, 0.96)
+	_loading_overlay.z_index = 200
+	_loading_overlay.visible = false
+	_loading_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_loading_overlay.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(340, 0)
+	var card_sb := StyleBoxFlat.new()
+	card_sb.bg_color = Color(0.10, 0.115, 0.155, 0.98)
+	card_sb.border_width_left = 1
+	card_sb.border_width_top = 1
+	card_sb.border_width_right = 1
+	card_sb.border_width_bottom = 1
+	card_sb.border_color = Color(1, 1, 1, 0.14)
+	card_sb.corner_radius_top_left = 16
+	card_sb.corner_radius_top_right = 16
+	card_sb.corner_radius_bottom_left = 16
+	card_sb.corner_radius_bottom_right = 16
+	card_sb.content_margin_left = 24
+	card_sb.content_margin_right = 24
+	card_sb.content_margin_top = 22
+	card_sb.content_margin_bottom = 22
+	card.add_theme_stylebox_override("panel", card_sb)
+	center.add_child(card)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	card.add_child(vbox)
+
+	_loading_title_label = Label.new()
+	_loading_title_label.text = "Preparing 3D Workspace"
+	_loading_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_title_label.add_theme_font_size_override("font_size", 17)
+	vbox.add_child(_loading_title_label)
+
+	_loading_step_label = Label.new()
+	_loading_step_label.text = "Loading..."
+	_loading_step_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_step_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_loading_step_label.add_theme_font_size_override("font_size", 12)
+	_loading_step_label.modulate = Color(0.75, 0.80, 0.88)
+	vbox.add_child(_loading_step_label)
+
+	_loading_progress = ProgressBar.new()
+	_loading_progress.min_value = 0.0
+	_loading_progress.max_value = 100.0
+	_loading_progress.value = 0.0
+	_loading_progress.show_percentage = false
+	_loading_progress.custom_minimum_size = Vector2(0, 10)
+
+	var bar_bg := StyleBoxFlat.new()
+	bar_bg.bg_color = Color(0.18, 0.20, 0.26, 1.0)
+	bar_bg.corner_radius_top_left = 5
+	bar_bg.corner_radius_top_right = 5
+	bar_bg.corner_radius_bottom_left = 5
+	bar_bg.corner_radius_bottom_right = 5
+	_loading_progress.add_theme_stylebox_override("background", bar_bg)
+
+	var bar_fill := StyleBoxFlat.new()
+	bar_fill.bg_color = Color(0.24, 0.55, 0.98, 1.0)
+	bar_fill.corner_radius_top_left = 5
+	bar_fill.corner_radius_top_right = 5
+	bar_fill.corner_radius_bottom_left = 5
+	bar_fill.corner_radius_bottom_right = 5
+	_loading_progress.add_theme_stylebox_override("fill", bar_fill)
+	vbox.add_child(_loading_progress)
+
+	_loading_percent_label = Label.new()
+	_loading_percent_label.text = "0%"
+	_loading_percent_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_percent_label.add_theme_font_size_override("font_size", 11)
+	_loading_percent_label.modulate = Color(0.60, 0.66, 0.76)
+	vbox.add_child(_loading_percent_label)
+
+	$UI.add_child(_loading_overlay)
+
+
+func _show_loading_screen(title: String, step: String, pct: float) -> void:
+	if _loading_overlay == null:
+		return
+	_loading_overlay.modulate.a = 1.0
+	_loading_overlay.visible = true
+	_loading_title_label.text = title
+	_update_loading_screen(step, pct)
+
+
+func _update_loading_screen(step: String, pct: float) -> void:
+	if _loading_overlay == null:
+		return
+	_loading_step_label.text = step
+	_loading_progress.value = clampf(pct, 0.0, 100.0)
+	_loading_percent_label.text = "%d%%" % int(round(_loading_progress.value))
+
+
+func _hide_loading_screen() -> void:
+	if _loading_overlay == null or not _loading_overlay.visible:
+		return
+	var tw := create_tween()
+	tw.set_trans(Tween.TRANS_CUBIC)
+	tw.set_ease(Tween.EASE_OUT)
+	tw.tween_property(_loading_overlay, "modulate:a", 0.0, 0.18)
+	tw.tween_callback(func(): _loading_overlay.visible = false)
+
+
 func _open_android_import_modal() -> void:
 	var port := _web_import_server.start_server(8765)
 	if port > 0:
@@ -1325,12 +1585,19 @@ func _on_sample_pressed() -> void:
 
 
 func _load_sample_model(kind: String) -> void:
+	_show_loading_screen("Loading %s" % kind.capitalize(), "Generating sample mesh...", 30.0)
+	await get_tree().process_frame
 	_active_project_id = ProjectStorage.generate_id(kind)
 	_active_project_name = kind.capitalize()
 	_project_dirty = true
+	_update_loading_screen("Building UV charts & 3D texel cache...", 70.0)
+	await get_tree().process_frame
 	var model := ModelImporter.create_sample_model(kind)
 	_set_active_model(model, _active_project_name, _active_tex_size)
 	_auto_save_timer.start()
+	_update_loading_screen("Opening editor...", 100.0)
+	await get_tree().process_frame
+	_hide_loading_screen()
 
 
 func _on_file_selected(path: String) -> void:
@@ -1345,31 +1612,54 @@ func _on_resolution_chosen(tex_size: int) -> void:
 	if not _pending_import_path.is_empty():
 		var path := _pending_import_path
 		_pending_import_path = ""
-		status_label.text = "Loading %s..." % path.get_file()
-		var res := ModelImporter.import_model(path)
-		if not res["ok"]:
-			status_label.text = res["error"]
-			_show_export_notice("Import Failed", res["error"])
-			return
 		var decoded_name := path.uri_decode().get_file().get_basename()
 		if decoded_name.is_empty() or decoded_name.contains(":"):
 			decoded_name = "Model_%d" % Time.get_unix_time_from_system()
+		_show_loading_screen("Loading %s" % decoded_name, "Importing 3D model...", 20.0)
+		await get_tree().process_frame
+
+		var res := ModelImporter.import_model(path)
+		if not res["ok"]:
+			_hide_loading_screen()
+			status_label.text = res["error"]
+			_show_export_notice("Import Failed", res["error"])
+			return
+
 		_active_project_id = ProjectStorage.generate_id(decoded_name)
 		_active_project_name = decoded_name
 		_project_dirty = true
+
+		_update_loading_screen("Packing UV charts & building texel cache (%dx%d)..." % [_active_tex_size, _active_tex_size], 65.0)
+		await get_tree().process_frame
+
 		_show_editor_ui()
 		_set_active_model(res["node"], _active_project_name, _active_tex_size)
 		_auto_save_timer.start()
+
+		_update_loading_screen("Opening editor...", 100.0)
+		await get_tree().process_frame
+		_hide_loading_screen()
 	elif not _pending_sample_kind.is_empty():
 		var kind := _pending_sample_kind
 		_pending_sample_kind = ""
+		_show_loading_screen("Creating %s" % kind.capitalize(), "Generating 3D mesh...", 30.0)
+		await get_tree().process_frame
+
 		_active_project_id = ProjectStorage.generate_id(kind)
 		_active_project_name = kind.capitalize()
 		_project_dirty = true
+
+		_update_loading_screen("Building UV charts & texel cache (%dx%d)..." % [_active_tex_size, _active_tex_size], 70.0)
+		await get_tree().process_frame
+
 		_show_editor_ui()
 		var model := ModelImporter.create_sample_model(kind)
 		_set_active_model(model, _active_project_name, _active_tex_size)
 		_auto_save_timer.start()
+
+		_update_loading_screen("Opening editor...", 100.0)
+		await get_tree().process_frame
+		_hide_loading_screen()
 
 
 func _set_active_model(model: Node3D, display_name: String, tex_size: int = 0) -> void:

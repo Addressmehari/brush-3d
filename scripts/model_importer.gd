@@ -305,7 +305,7 @@ static func ensure_uvs_on_mesh(mesh: Mesh, force_atlas: bool = false, tex_size: 
 	if mesh == null:
 		return null
 
-	var needs_atlas := force_atlas or _mesh_needs_atlas_uvs(mesh)
+	var needs_atlas := force_atlas or _mesh_needs_atlas_uvs(mesh, tex_size)
 	if not needs_atlas:
 		var kept_mesh := ArrayMesh.new()
 		for surf_idx in range(mesh.get_surface_count()):
@@ -319,10 +319,10 @@ static func ensure_uvs_on_mesh(mesh: Mesh, force_atlas: bool = false, tex_size: 
 	return _build_non_overlapping_atlas_mesh(mesh, tex_size)
 
 
-static func _mesh_needs_atlas_uvs(mesh: Mesh) -> bool:
-	const OCC_RES := 256
+static func _mesh_needs_atlas_uvs(mesh: Mesh, tex_size: int = 512) -> bool:
+	var occ_res := clampi(tex_size, 256, 1024)
 	var occ := PackedInt32Array()
-	occ.resize(OCC_RES * OCC_RES)
+	occ.resize(occ_res * occ_res)
 	occ.fill(-1)
 	var global_tri := 0
 
@@ -379,23 +379,23 @@ static func _mesh_needs_atlas_uvs(mesh: Mesh) -> bool:
 			var min_v := clampf(minf(uv0.y, minf(uv1.y, uv2.y)), 0.0, 1.0)
 			var max_v := clampf(maxf(uv0.y, maxf(uv1.y, uv2.y)), 0.0, 1.0)
 
-			var gx_min := clampi(int(floor(min_u * float(OCC_RES))), 0, OCC_RES - 1)
-			var gx_max := clampi(int(floor(max_u * float(OCC_RES))), 0, OCC_RES - 1)
-			var gy_min := clampi(int(floor(min_v * float(OCC_RES))), 0, OCC_RES - 1)
-			var gy_max := clampi(int(floor(max_v * float(OCC_RES))), 0, OCC_RES - 1)
+			var gx_min := clampi(int(floor(min_u * float(occ_res))), 0, occ_res - 1)
+			var gx_max := clampi(int(floor(max_u * float(occ_res))), 0, occ_res - 1)
+			var gy_min := clampi(int(floor(min_v * float(occ_res))), 0, occ_res - 1)
+			var gy_max := clampi(int(floor(max_v * float(occ_res))), 0, occ_res - 1)
 
 			var c_uv := (uv0 + uv1 + uv2) / 3.0
-			var cx := clampi(int(floor(c_uv.x * float(OCC_RES))), 0, OCC_RES - 1)
-			var cy := clampi(int(floor(c_uv.y * float(OCC_RES))), 0, OCC_RES - 1)
-			var c_idx := cy * OCC_RES + cx
+			var cx := clampi(int(floor(c_uv.x * float(occ_res))), 0, occ_res - 1)
+			var cy := clampi(int(floor(c_uv.y * float(occ_res))), 0, occ_res - 1)
+			var c_idx := cy * occ_res + cx
 			if occ[c_idx] != -1 and occ[c_idx] != global_tri:
 				return true
 
 			for gy in range(gy_min, gy_max + 1):
-				var v_coord := (float(gy) + 0.5) / float(OCC_RES)
-				var row_off := gy * OCC_RES
+				var v_coord := (float(gy) + 0.5) / float(occ_res)
+				var row_off := gy * occ_res
 				for gx in range(gx_min, gx_max + 1):
-					var u_coord := (float(gx) + 0.5) / float(OCC_RES)
+					var u_coord := (float(gx) + 0.5) / float(occ_res)
 					var d2 := Vector2(u_coord, v_coord) - uv0
 					var w1 := (d2.x * d1.y - d1.x * d2.y) * inv_denom
 					var w2 := (d0.x * d2.y - d2.x * d0.y) * inv_denom
@@ -413,14 +413,23 @@ static func _mesh_needs_atlas_uvs(mesh: Mesh) -> bool:
 	return false
 
 
+static func _edge_key_3i(a: Vector3i, b: Vector3i) -> String:
+	var first := a
+	var second := b
+	if b.x < a.x or (b.x == a.x and (b.y < a.y or (b.y == a.y and b.z < a.z))):
+		first = b
+		second = a
+	return "%d,%d,%d|%d,%d,%d" % [first.x, first.y, first.z, second.x, second.y, second.z]
+
+
 static func _build_non_overlapping_atlas_mesh(mesh: Mesh, tex_size: int = 512) -> ArrayMesh:
 	var new_mesh := ArrayMesh.new()
 	var surf_records: Array[Dictionary] = []
-	var all_p0: Array[Vector2] = []
-	var all_p1: Array[Vector2] = []
-	var all_p2: Array[Vector2] = []
-	var all_sizes: Array[Vector2] = []
-	var total_area := 0.0
+	var all_v0: PackedVector3Array = PackedVector3Array()
+	var all_v1: PackedVector3Array = PackedVector3Array()
+	var all_v2: PackedVector3Array = PackedVector3Array()
+	var all_fn: PackedVector3Array = PackedVector3Array()
+	var all_area: PackedFloat32Array = PackedFloat32Array()
 
 	for surf_idx in range(mesh.get_surface_count()):
 		var arrays := mesh.surface_get_arrays(surf_idx)
@@ -440,7 +449,7 @@ static func _build_non_overlapping_atlas_mesh(mesh: Mesh, tex_size: int = 512) -
 		out_verts.resize(tri_count * 3)
 		out_normals.resize(tri_count * 3)
 
-		var start_tri := all_p0.size()
+		var start_tri := all_v0.size()
 		for t in range(tri_count):
 			var i0: int = indices[t * 3] if (indices != null and indices.size() > 0) else (t * 3)
 			var i1: int = indices[t * 3 + 1] if (indices != null and indices.size() > 0) else (t * 3 + 1)
@@ -449,9 +458,9 @@ static func _build_non_overlapping_atlas_mesh(mesh: Mesh, tex_size: int = 512) -
 			var v0 := verts[i0]
 			var v1 := verts[i1]
 			var v2 := verts[i2]
-			var face_n := (v2 - v0).cross(v1 - v0).normalized()
-			if face_n.length_squared() < 1e-6:
-				face_n = Vector3.UP
+			var cross_v := (v2 - v0).cross(v1 - v0)
+			var area := cross_v.length() * 0.5
+			var face_n := cross_v.normalized() if area > 1e-6 else Vector3.UP
 
 			var base := t * 3
 			out_verts[base] = v0
@@ -461,58 +470,11 @@ static func _build_non_overlapping_atlas_mesh(mesh: Mesh, tex_size: int = 512) -
 			out_normals[base + 1] = normals[i1] if i1 < normals.size() else face_n
 			out_normals[base + 2] = normals[i2] if i2 < normals.size() else face_n
 
-			# Axis-aligned orthogonal projection so adjacent faces share the same square pixel grid
-			var an := face_n.abs()
-			var p0: Vector2
-			var p1: Vector2
-			var p2: Vector2
-			if an.x >= an.y and an.x >= an.z:
-				p0 = Vector2(v0.z, v0.y)
-				p1 = Vector2(v1.z, v1.y)
-				p2 = Vector2(v2.z, v2.y)
-			elif an.y >= an.x and an.y >= an.z:
-				p0 = Vector2(v0.x, v0.z)
-				p1 = Vector2(v1.x, v1.z)
-				p2 = Vector2(v2.x, v2.z)
-			else:
-				p0 = Vector2(v0.x, v0.y)
-				p1 = Vector2(v1.x, v1.y)
-				p2 = Vector2(v2.x, v2.y)
-
-			# Align triangle's longest edge with X-axis so diagonal strips don't waste bounding-box area
-			var e01 := p1 - p0
-			var e12 := p2 - p1
-			var e20 := p0 - p2
-			var l01 := e01.length_squared()
-			var l12 := e12.length_squared()
-			var l20 := e20.length_squared()
-			var axis_x := e01
-			if l12 >= l01 and l12 >= l20:
-				axis_x = e12
-			elif l20 >= l01 and l20 >= l12:
-				axis_x = e20
-			if axis_x.length_squared() > 1e-10:
-				axis_x = axis_x.normalized()
-			else:
-				axis_x = Vector2.RIGHT
-			var axis_y := Vector2(-axis_x.y, axis_x.x)
-
-			var rp0 := Vector2(p0.dot(axis_x), p0.dot(axis_y))
-			var rp1 := Vector2(p1.dot(axis_x), p1.dot(axis_y))
-			var rp2 := Vector2(p2.dot(axis_x), p2.dot(axis_y))
-
-			var min_p := Vector2(minf(rp0.x, minf(rp1.x, rp2.x)), minf(rp0.y, minf(rp1.y, rp2.y)))
-			var max_p := Vector2(maxf(rp0.x, maxf(rp1.x, rp2.x)), maxf(rp0.y, maxf(rp1.y, rp2.y)))
-			var lp0 := rp0 - min_p
-			var lp1 := rp1 - min_p
-			var lp2 := rp2 - min_p
-			var sz := (max_p - min_p).max(Vector2(0.002, 0.002))
-
-			all_p0.append(lp0)
-			all_p1.append(lp1)
-			all_p2.append(lp2)
-			all_sizes.append(sz)
-			total_area += sz.x * sz.y
+			all_v0.append(v0)
+			all_v1.append(v1)
+			all_v2.append(v2)
+			all_fn.append(face_n)
+			all_area.append(area)
 
 		surf_records.append({
 			"surf_idx": surf_idx,
@@ -523,41 +485,163 @@ static func _build_non_overlapping_atlas_mesh(mesh: Mesh, tex_size: int = 512) -
 			"tri_count": tri_count,
 		})
 
-	var total_tris := all_p0.size()
+	var total_tris := all_v0.size()
 	if total_tris == 0:
 		return new_mesh
+
+	# Build shared-edge adjacency across triangles so connected faces stay in one UV chart
+	var edge_map: Dictionary = {}
+	var neighbors: Array = []
+	neighbors.resize(total_tris)
+	for t in range(total_tris):
+		neighbors[t] = []
+		var q0 := Vector3i(int(round(all_v0[t].x * 1000.0)), int(round(all_v0[t].y * 1000.0)), int(round(all_v0[t].z * 1000.0)))
+		var q1 := Vector3i(int(round(all_v1[t].x * 1000.0)), int(round(all_v1[t].y * 1000.0)), int(round(all_v1[t].z * 1000.0)))
+		var q2 := Vector3i(int(round(all_v2[t].x * 1000.0)), int(round(all_v2[t].y * 1000.0)), int(round(all_v2[t].z * 1000.0)))
+		var k0 := _edge_key_3i(q0, q1)
+		var k1 := _edge_key_3i(q1, q2)
+		var k2 := _edge_key_3i(q2, q0)
+		for k in [k0, k1, k2]:
+			if not edge_map.has(k):
+				edge_map[k] = []
+			(edge_map[k] as Array).append(t)
+
+	for tris_on_edge in edge_map.values():
+		var arr: Array = tris_on_edge
+		if arr.size() == 2:
+			var a: int = arr[0]
+			var b: int = arr[1]
+			(neighbors[a] as Array).append(b)
+			(neighbors[b] as Array).append(a)
+		elif arr.size() > 2:
+			for ia in range(arr.size()):
+				var a: int = arr[ia]
+				for ib in range(ia + 1, arr.size()):
+					var b: int = arr[ib]
+					(neighbors[a] as Array).append(b)
+					(neighbors[b] as Array).append(a)
+
+	# Group connected faces within ~63 deg of seed normal into continuous UV charts
+	var tri_assigned := PackedByteArray()
+	tri_assigned.resize(total_tris)
+	tri_assigned.fill(0)
+
+	var charts: Array[Dictionary] = []
+	var total_chart_area := 0.0
+
+	for seed_ti in range(total_tris):
+		if tri_assigned[seed_ti] != 0:
+			continue
+		tri_assigned[seed_ti] = 1
+		var seed_n := all_fn[seed_ti]
+		var queue: Array[int] = [seed_ti]
+		var chart_tris: Array[int] = []
+		var avg_n := Vector3.ZERO
+		var head := 0
+
+		while head < queue.size():
+			var curr: int = queue[head]
+			head += 1
+			chart_tris.append(curr)
+			avg_n += all_fn[curr] * maxf(all_area[curr], 1e-5)
+
+			for nb_val in (neighbors[curr] as Array):
+				var nb: int = nb_val
+				if tri_assigned[nb] != 0:
+					continue
+				if all_fn[nb].dot(seed_n) >= 0.45:
+					tri_assigned[nb] = 1
+					queue.append(nb)
+
+		var chart_n := avg_n.normalized() if avg_n.length_squared() > 1e-8 else seed_n
+		var up_ref := Vector3.UP if absf(chart_n.y) < 0.9 else Vector3.RIGHT
+		var tangent := up_ref.cross(chart_n).normalized()
+		var bitangent := chart_n.cross(tangent).normalized()
+
+		var local_p0: Array[Vector2] = []
+		var local_p1: Array[Vector2] = []
+		var local_p2: Array[Vector2] = []
+		local_p0.resize(chart_tris.size())
+		local_p1.resize(chart_tris.size())
+		local_p2.resize(chart_tris.size())
+
+		var min_p := Vector2(INF, INF)
+		var max_p := Vector2(-INF, -INF)
+
+		for i in range(chart_tris.size()):
+			var ti: int = chart_tris[i]
+			var v0 := all_v0[ti]
+			var v1 := all_v1[ti]
+			var v2 := all_v2[ti]
+			var p0 := Vector2(v0.dot(tangent), v0.dot(bitangent))
+			var p1 := Vector2(v1.dot(tangent), v1.dot(bitangent))
+			var p2 := Vector2(v2.dot(tangent), v2.dot(bitangent))
+			local_p0[i] = p0
+			local_p1[i] = p1
+			local_p2[i] = p2
+			min_p = min_p.min(p0).min(p1).min(p2)
+			max_p = max_p.max(p0).max(p1).max(p2)
+
+		var sz := (max_p - min_p).max(Vector2(0.002, 0.002))
+		var rotate_90 := sz.y > sz.x
+		for i in range(chart_tris.size()):
+			var q0 := local_p0[i] - min_p
+			var q1 := local_p1[i] - min_p
+			var q2 := local_p2[i] - min_p
+			if rotate_90:
+				local_p0[i] = Vector2(q0.y, q0.x)
+				local_p1[i] = Vector2(q1.y, q1.x)
+				local_p2[i] = Vector2(q2.y, q2.x)
+			else:
+				local_p0[i] = q0
+				local_p1[i] = q1
+				local_p2[i] = q2
+		if rotate_90:
+			sz = Vector2(sz.y, sz.x)
+
+		total_chart_area += sz.x * sz.y
+		charts.append({
+			"tris": chart_tris,
+			"p0": local_p0,
+			"p1": local_p1,
+			"p2": local_p2,
+			"size": sz
+		})
 
 	var all_uvs := PackedVector2Array()
 	all_uvs.resize(total_tris * 3)
 
+	var chart_count := charts.size()
 	var order: Array[int] = []
-	order.resize(total_tris)
-	for t in range(total_tris):
-		order[t] = t
+	order.resize(chart_count)
+	for c in range(chart_count):
+		order[c] = c
 
-	# Sort tallest triangles first for tight shelf packing
+	# Sort tallest charts first for tight shelf packing
 	order.sort_custom(func(a: int, b: int) -> bool:
-		return all_sizes[a].y > all_sizes[b].y
+		return (charts[a]["size"] as Vector2).y > (charts[b]["size"] as Vector2).y
 	)
 
-	var pad := maxf(0.002, 2.4 / float(maxi(tex_size, 128)))
+	var pad := maxf(0.004, 3.5 / float(maxi(tex_size, 128)))
 	var max_w := 0.001
 	var max_h := 0.001
-	for sz in all_sizes:
-		max_w = maxf(max_w, sz.x)
-		max_h = maxf(max_h, sz.y)
+	for ch in charts:
+		var csz: Vector2 = ch["size"]
+		max_w = maxf(max_w, csz.x)
+		max_h = maxf(max_h, csz.y)
 	var usable_span := maxf(1.0 - pad * 2.0, 0.1)
-	var uv_scale := minf(sqrt(0.68 / maxf(total_area, 1e-6)), minf(usable_span / max_w, usable_span / max_h))
+	var uv_scale := minf(sqrt(0.72 / maxf(total_chart_area, 1e-6)), minf(usable_span / max_w, usable_span / max_h))
 	var packed := false
 	for attempt in range(36):
-		var cur_pad := pad if attempt < 18 else maxf(0.0015, 1.8 / float(maxi(tex_size, 128)))
+		var cur_pad := pad if attempt < 18 else maxf(0.003, 3.0 / float(maxi(tex_size, 128)))
 		var cur_x := cur_pad
 		var cur_y := cur_pad
 		var shelf_h := 0.0
 		var overflow := false
 
-		for t in order:
-			var sz: Vector2 = all_sizes[t] * uv_scale
+		for ci in order:
+			var ch: Dictionary = charts[ci]
+			var sz: Vector2 = (ch["size"] as Vector2) * uv_scale
 			var w := sz.x
 			var h := sz.y
 			if w > 1.0 - cur_pad * 2.0:
@@ -571,11 +655,16 @@ static func _build_non_overlapping_atlas_mesh(mesh: Mesh, tex_size: int = 512) -
 				overflow = true
 				break
 
-			var base := t * 3
 			var origin := Vector2(cur_x, cur_y)
-			all_uvs[base] = origin + all_p0[t] * uv_scale
-			all_uvs[base + 1] = origin + all_p1[t] * uv_scale
-			all_uvs[base + 2] = origin + all_p2[t] * uv_scale
+			var c_tris: Array[int] = ch["tris"]
+			var lp0: Array[Vector2] = ch["p0"]
+			var lp1: Array[Vector2] = ch["p1"]
+			var lp2: Array[Vector2] = ch["p2"]
+			for i in range(c_tris.size()):
+				var base := c_tris[i] * 3
+				all_uvs[base] = origin + lp0[i] * uv_scale
+				all_uvs[base + 1] = origin + lp1[i] * uv_scale
+				all_uvs[base + 2] = origin + lp2[i] * uv_scale
 
 			cur_x += w + cur_pad
 			shelf_h = maxf(shelf_h, h)
@@ -587,21 +676,27 @@ static func _build_non_overlapping_atlas_mesh(mesh: Mesh, tex_size: int = 512) -
 
 	# Fallback uniform grid if an extreme mesh still overflowed
 	if not packed:
-		var grid_side := maxi(1, ceili(sqrt(float(total_tris))))
+		var grid_side := maxi(1, ceili(sqrt(float(chart_count))))
 		var cell_size := 1.0 / float(grid_side)
-		var min_pad := minf(cell_size * 0.25, 1.8 / float(maxi(tex_size, 128)))
+		var min_pad := minf(cell_size * 0.25, 3.0 / float(maxi(tex_size, 128)))
 		var c_pad := clampf(cell_size * 0.12, min_pad, cell_size * 0.25)
 		var usable := maxf(cell_size - c_pad * 2.0, 0.0001)
-		for t in range(total_tris):
-			var cx := t % grid_side
-			var cy := t / grid_side
+		for ci in range(chart_count):
+			var cx := ci % grid_side
+			var cy := ci / grid_side
 			var origin := Vector2(float(cx) * cell_size + c_pad, float(cy) * cell_size + c_pad)
-			var sz: Vector2 = all_sizes[t]
+			var ch: Dictionary = charts[ci]
+			var sz: Vector2 = ch["size"]
 			var s := usable / maxf(sz.x, sz.y)
-			var base := t * 3
-			all_uvs[base] = origin + all_p0[t] * s
-			all_uvs[base + 1] = origin + all_p1[t] * s
-			all_uvs[base + 2] = origin + all_p2[t] * s
+			var c_tris: Array[int] = ch["tris"]
+			var lp0: Array[Vector2] = ch["p0"]
+			var lp1: Array[Vector2] = ch["p1"]
+			var lp2: Array[Vector2] = ch["p2"]
+			for i in range(c_tris.size()):
+				var base := c_tris[i] * 3
+				all_uvs[base] = origin + lp0[i] * s
+				all_uvs[base + 1] = origin + lp1[i] * s
+				all_uvs[base + 2] = origin + lp2[i] * s
 
 	for rec in surf_records:
 		var start_tri: int = rec["start_tri"]

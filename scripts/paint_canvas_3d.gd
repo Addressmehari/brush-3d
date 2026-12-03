@@ -274,7 +274,7 @@ func setup_model(model_root: Node3D, custom_tex_size: int = 0) -> void:
 
 		var existing_tex := _extract_existing_albedo_texture(mi)
 		var old_mesh := mi.mesh
-		var rebuilt_atlas := (existing_tex == null) or ModelImporter._mesh_needs_atlas_uvs(old_mesh)
+		var rebuilt_atlas := (existing_tex == null) or ModelImporter._mesh_needs_atlas_uvs(old_mesh, TEX_SIZE)
 		# Force non-overlapping atlas UVs when untextured or when existing UVs overlap/are invalid
 		mi.mesh = ModelImporter.ensure_uvs_on_mesh(old_mesh, existing_tex == null, TEX_SIZE)
 
@@ -353,6 +353,8 @@ func setup_model(model_root: Node3D, custom_tex_size: int = 0) -> void:
 		tri_solid_color.resize(tris.size())
 		tri_solid_color.fill(DEFAULT_BASE_COLOR)
 
+		var proj_cache := _build_proj_cache(tris, TEX_SIZE)
+
 		var target_idx := _targets.size()
 		var target_dict := {
 			"mesh_instance": mi,
@@ -366,6 +368,10 @@ func setup_model(model_root: Node3D, custom_tex_size: int = 0) -> void:
 			"tri_visible": tri_visible,
 			"tri_mixed": tri_mixed,
 			"tri_solid_color": tri_solid_color,
+			"owner_tri": proj_cache["owner_tri"],
+			"texel_pos": proj_cache["texel_pos"],
+			"tri_texels": proj_cache["tri_texels"],
+			"bleed_map": proj_cache["bleed_map"],
 			"grid": grid,
 			"aabb": model_aabb,
 			"dirty": false
@@ -525,6 +531,7 @@ func paint_at_screen_pos(camera: Camera3D, screen_pos: Vector2, is_continuation:
 
 	var hit_pos: Vector3 = hit["position"]
 	var hit_normal: Vector3 = hit["normal"]
+	var view_dir := (hit_pos - camera.global_position).normalized()
 	if _cursor_mesh:
 		_cursor_mesh.global_position = hit_pos
 		_cursor_mesh.scale = Vector3.ONE * brush_radius
@@ -535,28 +542,36 @@ func paint_at_screen_pos(camera: Camera3D, screen_pos: Vector2, is_continuation:
 
 	if not is_continuation or not _has_last_hit:
 		stroke_started.emit()
-		_dab_symmetrical(hit_pos, hit_normal)
+		_dab_symmetrical(hit_pos, view_dir, hit_normal)
 		_prev_mid_pos = hit_pos
 		_has_mid = true
 	else:
-		var mid := (_last_hit_pos + hit_pos) * 0.5
-		var start_p := _prev_mid_pos if _has_mid else _last_hit_pos
-		var curve_len := start_p.distance_to(_last_hit_pos) + _last_hit_pos.distance_to(mid)
-		var step := maxf(brush_radius * 0.36, 0.016)
-		if curve_len > step:
-			var max_steps := 6 if (OS.has_feature("mobile") or OS.has_feature("android")) else 10
-			var steps := mini(int(ceil(curve_len / step)), max_steps)
-			for s in range(1, steps + 1):
-				var t := float(s) / float(steps)
-				var omt := 1.0 - t
-				# Quadratic Bezier: B(t) = (1-t)^2 * start + 2(1-t)t * ctrl + t^2 * end
-				var p_curve := start_p * (omt * omt) + _last_hit_pos * (2.0 * omt * t) + mid * (t * t)
-				var n_curve := _last_hit_normal.lerp(hit_normal, t).normalized()
-				_dab_symmetrical(p_curve, n_curve)
+		var jump_dist := hit_pos.distance_to(_last_hit_pos)
+		if jump_dist > maxf(brush_radius * 5.0, 0.45):
+			_dab_symmetrical(hit_pos, view_dir, hit_normal)
+			_prev_mid_pos = hit_pos
+			_has_mid = true
 		else:
-			_dab_symmetrical(mid, hit_normal)
-		_prev_mid_pos = mid
-		_has_mid = true
+			var mid := (_last_hit_pos + hit_pos) * 0.5
+			var start_p := _prev_mid_pos if _has_mid else _last_hit_pos
+			var curve_len := start_p.distance_to(_last_hit_pos) + _last_hit_pos.distance_to(mid)
+			var step := maxf(brush_radius * 0.36, 0.016)
+			if curve_len > step:
+				var max_steps := 6 if (OS.has_feature("mobile") or OS.has_feature("android")) else 10
+				var steps := mini(int(ceil(curve_len / step)), max_steps)
+				for s in range(1, steps + 1):
+					var t := float(s) / float(steps)
+					var omt := 1.0 - t
+					# Quadratic Bezier: B(t) = (1-t)^2 * start + 2(1-t)t * ctrl + t^2 * end
+					var p_curve := start_p * (omt * omt) + _last_hit_pos * (2.0 * omt * t) + mid * (t * t)
+					var n_curve := _last_hit_normal.lerp(hit_normal, t).normalized()
+					var v_curve := (p_curve - camera.global_position).normalized()
+					_dab_symmetrical(p_curve, v_curve, n_curve)
+			else:
+				var v_mid := (mid - camera.global_position).normalized()
+				_dab_symmetrical(mid, v_mid, hit_normal)
+			_prev_mid_pos = mid
+			_has_mid = true
 
 	# Batch GPU texture upload once per frame
 	for target in _targets:
@@ -571,9 +586,11 @@ func paint_at_screen_pos(camera: Camera3D, screen_pos: Vector2, is_continuation:
 	return true
 
 
-func _dab_sphere(center: Vector3, hit_normal: Vector3) -> void:
+func _dab_sphere(center: Vector3, view_dir: Vector3, hit_normal: Vector3) -> void:
 	var r := brush_radius
 	var r_sq := r * r
+	var n_ref := hit_normal.normalized() if hit_normal.length_squared() > 1e-6 else Vector3.UP
+	var v_ref := -view_dir.normalized() if view_dir.length_squared() > 1e-6 else n_ref
 	var sphere_aabb := AABB(center - Vector3.ONE * r, Vector3.ONE * (r * 2.0))
 	var min_cell := _pos_to_cell(sphere_aabb.position)
 	var max_cell := _pos_to_cell(sphere_aabb.end)
@@ -588,6 +605,9 @@ func _dab_sphere(center: Vector3, hit_normal: Vector3) -> void:
 		var base_img: Image = target["base_image"]
 		var tris: Array[Dictionary] = target["triangles"]
 		var grid: Dictionary = target["grid"]
+		var texel_pos: PackedVector3Array = target["texel_pos"]
+		var tri_texels: Array = target["tri_texels"]
+		var bleed_map: Dictionary = target["bleed_map"]
 		var modified := false
 
 		_visit_stamp += 1
@@ -614,11 +634,15 @@ func _dab_sphere(center: Vector3, hit_normal: Vector3) -> void:
 						if not tri_aabb.intersects(sphere_aabb):
 							continue
 
+						var tri_n: Vector3 = tri["normal"]
+						if tri_n.dot(v_ref) <= -0.05 or tri_n.dot(n_ref) <= -0.25:
+							continue
+
 						# Snapshot before first pixel edit on this target in this stroke
 						if not _stroke_modified_targets.has(target_idx):
 							_ensure_before_snapshot(target_idx)
 
-						if _paint_triangle(img, base_img, tri, center, r, r_sq):
+						if _paint_triangle_texels(img, base_img, texel_pos, tri_texels[ti], bleed_map, center, r, r_sq):
 							(target["tri_mixed"] as PackedByteArray)[ti] = 1
 							modified = true
 
@@ -626,91 +650,43 @@ func _dab_sphere(center: Vector3, hit_normal: Vector3) -> void:
 			target["dirty"] = true
 
 
-func _paint_triangle(img: Image, base_img: Image, tri: Dictionary, center: Vector3, r: float, r_sq: float) -> bool:
-	var uv0: Vector2 = tri["uv0"]
-	var uv1: Vector2 = tri["uv1"]
-	var uv2: Vector2 = tri["uv2"]
-
-	var min_u := minf(uv0.x, minf(uv1.x, uv2.x))
-	var max_u := maxf(uv0.x, maxf(uv1.x, uv2.x))
-	var min_v := minf(uv0.y, minf(uv1.y, uv2.y))
-	var max_v := maxf(uv0.y, maxf(uv1.y, uv2.y))
-
-	var px_min := clampi(int(floor(min_u * TEX_SIZE)) - 1, 0, TEX_SIZE - 1)
-	var px_max := clampi(int(ceil(max_u * TEX_SIZE)) + 1, 0, TEX_SIZE - 1)
-	var py_min := clampi(int(floor(min_v * TEX_SIZE)) - 1, 0, TEX_SIZE - 1)
-	var py_max := clampi(int(ceil(max_v * TEX_SIZE)) + 1, 0, TEX_SIZE - 1)
-
-	var v0: Vector3 = tri["v0"]
-	var v1: Vector3 = tri["v1"]
-	var v2: Vector3 = tri["v2"]
-
-	var d0 := uv1 - uv0
-	var d1 := uv2 - uv0
-	var denom := d0.x * d1.y - d1.x * d0.y
-	if absf(denom) < 1e-9:
+func _paint_triangle_texels(img: Image, base_img: Image, texel_pos: PackedVector3Array, owned_texels: PackedInt32Array, bleed_map: Dictionary, center: Vector3, r: float, r_sq: float) -> bool:
+	if owned_texels.is_empty():
 		return false
-	var inv_denom := 1.0 / denom
-
-	# Exact per-edge barycentric margin in texels (capped by UV bbox margin so acute corners never bleed)
-	var gutter_px := 0.75 if use_nearest_filter else 0.9
-	var area_px := absf(denom) * float(TEX_SIZE)
-	var m0 := clampf(gutter_px * maxf(uv1.distance_to(uv2), 1e-5) / maxf(area_px, 1e-4), 0.0005, 2.5)
-	var m1 := clampf(gutter_px * maxf(uv2.distance_to(uv0), 1e-5) / maxf(area_px, 1e-4), 0.0005, 2.5)
-	var m2 := clampf(gutter_px * maxf(uv0.distance_to(uv1), 1e-5) / maxf(area_px, 1e-4), 0.0005, 2.5)
 
 	var changed := false
-	var inv_tex := 1.0 / float(TEX_SIZE)
-	var bbox_pad_uv := 0.9 * inv_tex
-	var bound_min_u := min_u - bbox_pad_uv
-	var bound_max_u := max_u + bbox_pad_uv
-	var bound_min_v := min_v - bbox_pad_uv
-	var bound_max_v := max_v + bbox_pad_uv
 	var inv_r := 1.0 / r
 	var inv_soft := 1.0 / maxf(1.0 - brush_hardness, 0.05)
 	var target_rgb := Color(brush_color.r, brush_color.g, brush_color.b, 1.0)
 	var brush_a := brush_color.a * brush_opacity
 	var erase_mode := is_eraser
 
-	for py in range(py_min, py_max + 1):
-		var v_coord := (float(py) + 0.5) * inv_tex
-		if v_coord < bound_min_v or v_coord > bound_max_v:
+	for tex_idx in owned_texels:
+		var p3d := texel_pos[tex_idx]
+		var dist_sq := p3d.distance_squared_to(center)
+		if dist_sq > r_sq:
 			continue
-		for px in range(px_min, px_max + 1):
-			var u_coord := (float(px) + 0.5) * inv_tex
-			if u_coord < bound_min_u or u_coord > bound_max_u:
-				continue
-			var d2 := Vector2(u_coord, v_coord) - uv0
 
-			var w1 := (d2.x * d1.y - d1.x * d2.y) * inv_denom
-			var w2 := (d0.x * d2.y - d2.x * d0.y) * inv_denom
-			var w0 := 1.0 - w1 - w2
+		var px := tex_idx % TEX_SIZE
+		var py := tex_idx / TEX_SIZE
+		var dist := sqrt(dist_sq)
+		var t := clampf(1.0 - (dist * inv_r), 0.0, 1.0)
+		var alpha := clampf(t * inv_soft, 0.0, 1.0)
+		alpha = alpha * alpha * (3.0 - 2.0 * alpha) * brush_a
 
-			if w0 < -m0 or w1 < -m1 or w2 < -m2:
-				continue
+		var final_col: Color
+		if alpha >= 0.99 and not erase_mode:
+			final_col = target_rgb
+		else:
+			var existing := img.get_pixel(px, py)
+			var dst_col := base_img.get_pixel(px, py) if erase_mode else target_rgb
+			final_col = existing.lerp(dst_col, alpha)
 
-			# Clamp gutter weights onto the triangle edge so border texels match the edge color
-			var cw0 := maxf(w0, 0.0)
-			var cw1 := maxf(w1, 0.0)
-			var cw2 := maxf(w2, 0.0)
-			var csum := cw0 + cw1 + cw2
-			var p3d := (v0 * cw0 + v1 * cw1 + v2 * cw2) / maxf(csum, 1e-6)
-			var dist_sq := p3d.distance_squared_to(center)
-			if dist_sq > r_sq:
-				continue
-
-			var dist := sqrt(dist_sq)
-			var t := clampf(1.0 - (dist * inv_r), 0.0, 1.0)
-			var alpha := clampf(t * inv_soft, 0.0, 1.0)
-			alpha = alpha * alpha * (3.0 - 2.0 * alpha) * brush_a
-
-			if alpha >= 0.99 and not erase_mode:
-				img.set_pixel(px, py, target_rgb)
-			else:
-				var existing := img.get_pixel(px, py)
-				var dst_col := base_img.get_pixel(px, py) if erase_mode else target_rgb
-				img.set_pixel(px, py, existing.lerp(dst_col, alpha))
-			changed = true
+		img.set_pixel(px, py, final_col)
+		if bleed_map.has(tex_idx):
+			for g_idx in (bleed_map[tex_idx] as PackedInt32Array):
+				img.set_pixel(g_idx % TEX_SIZE, g_idx / TEX_SIZE, final_col)
+		changed = true
 
 	return changed
 
@@ -738,9 +714,41 @@ func _get_symmetrical_points(pos: Vector3) -> Array[Vector3]:
 	return pts
 
 
-func _dab_symmetrical(center: Vector3, hit_normal: Vector3) -> void:
-	for p in _get_symmetrical_points(center):
-		_dab_sphere(p, hit_normal)
+func _get_symmetrical_dabs(pos: Vector3, view_dir: Vector3, normal: Vector3) -> Array[Dictionary]:
+	var dabs: Array[Dictionary] = [{"pos": pos, "view_dir": view_dir, "normal": normal}]
+	if mirror_x:
+		var next: Array[Dictionary] = []
+		for d in dabs:
+			var p: Vector3 = d["pos"]
+			var v: Vector3 = d["view_dir"]
+			var n: Vector3 = d["normal"]
+			next.append(d)
+			next.append({"pos": Vector3(-p.x, p.y, p.z), "view_dir": Vector3(-v.x, v.y, v.z), "normal": Vector3(-n.x, n.y, n.z)})
+		dabs = next
+	if mirror_y:
+		var next: Array[Dictionary] = []
+		for d in dabs:
+			var p: Vector3 = d["pos"]
+			var v: Vector3 = d["view_dir"]
+			var n: Vector3 = d["normal"]
+			next.append(d)
+			next.append({"pos": Vector3(p.x, -p.y, p.z), "view_dir": Vector3(v.x, -v.y, v.z), "normal": Vector3(n.x, -n.y, n.z)})
+		dabs = next
+	if mirror_z:
+		var next: Array[Dictionary] = []
+		for d in dabs:
+			var p: Vector3 = d["pos"]
+			var v: Vector3 = d["view_dir"]
+			var n: Vector3 = d["normal"]
+			next.append(d)
+			next.append({"pos": Vector3(p.x, p.y, -p.z), "view_dir": Vector3(v.x, v.y, -v.z), "normal": Vector3(n.x, n.y, -n.z)})
+		dabs = next
+	return dabs
+
+
+func _dab_symmetrical(center: Vector3, view_dir: Vector3, hit_normal: Vector3) -> void:
+	for d in _get_symmetrical_dabs(center, view_dir, hit_normal):
+		_dab_sphere(d["pos"], d["view_dir"], d["normal"])
 
 
 func pick_color_at_screen_pos(camera: Camera3D, screen_pos: Vector2) -> Dictionary:
@@ -1084,26 +1092,26 @@ func _flood_fill_surface(target: Dictionary, start_tri: int, start_pos: Vector3,
 	if uniform_tris.is_empty() and filled_pixels.is_empty():
 		return false
 
-	# Fill uniform triangles in tight scanlines
+	var tri_texels: Array = target["tri_texels"]
+	var bleed_map: Dictionary = target["bleed_map"]
+
+	# Fill uniform triangles directly via precomputed texel cache + seam bleed
 	for uti in uniform_tris:
-		_fill_triangle(img, tris[uti], target_rgb, fill_alpha)
+		_fill_triangle_texels(img, tri_texels[uti], bleed_map, target_rgb, fill_alpha)
 		if fill_alpha >= 0.99:
 			tri_solid[uti] = target_rgb
 		else:
 			tri_mixed[uti] = 1
 
-	# Paint mixed-triangle pixels + 1-pixel gutter
+	# Paint mixed-triangle pixels + linked seam bleed pixels
 	for pt in filled_pixels:
 		var existing := img.get_pixel(pt.x, pt.y)
 		var new_col := target_rgb if fill_alpha >= 0.99 else existing.lerp(target_rgb, fill_alpha)
 		img.set_pixel(pt.x, pt.y, new_col)
-		for gy in range(maxi(pt.y - 1, 0), mini(pt.y + 2, TEX_SIZE)):
-			for gx in range(maxi(pt.x - 1, 0), mini(pt.x + 2, TEX_SIZE)):
-				var g_idx := gy * TEX_SIZE + gx
-				if visited[g_idx] == 0:
-					var g_col := img.get_pixel(gx, gy)
-					if _color_matches(g_col, seed_color, tol_sq):
-						img.set_pixel(gx, gy, new_col)
+		var pt_idx := pt.y * TEX_SIZE + pt.x
+		if bleed_map.has(pt_idx):
+			for g_idx in (bleed_map[pt_idx] as PackedInt32Array):
+				img.set_pixel(g_idx % TEX_SIZE, g_idx / TEX_SIZE, new_col)
 
 	return true
 
@@ -1450,46 +1458,321 @@ func _apply_target_visibility(target: Dictionary) -> void:
 		col_shape.disabled = true
 
 
-func _fill_triangle(img: Image, tri: Dictionary, target_rgb: Color, alpha: float) -> void:
-	var uv0: Vector2 = tri["uv0"]
-	var uv1: Vector2 = tri["uv1"]
-	var uv2: Vector2 = tri["uv2"]
+static func _build_proj_cache(tris: Array[Dictionary], tex_size: int) -> Dictionary:
+	var total_px := tex_size * tex_size
+	var owner := PackedInt32Array()
+	owner.resize(total_px)
+	owner.fill(-1)
 
-	var min_u := minf(uv0.x, minf(uv1.x, uv2.x))
-	var max_u := maxf(uv0.x, maxf(uv1.x, uv2.x))
-	var min_v := minf(uv0.y, minf(uv1.y, uv2.y))
-	var max_v := maxf(uv0.y, maxf(uv1.y, uv2.y))
+	var texel_pos := PackedVector3Array()
+	texel_pos.resize(total_px)
 
-	var px_min := clampi(int(floor(min_u * TEX_SIZE)) - 1, 0, TEX_SIZE - 1)
-	var px_max := clampi(int(ceil(max_u * TEX_SIZE)) + 1, 0, TEX_SIZE - 1)
-	var py_min := clampi(int(floor(min_v * TEX_SIZE)) - 1, 0, TEX_SIZE - 1)
-	var py_max := clampi(int(ceil(max_v * TEX_SIZE)) + 1, 0, TEX_SIZE - 1)
+	var tri_texel_lists: Array = []
+	tri_texel_lists.resize(tris.size())
+	for ti in range(tris.size()):
+		tri_texel_lists[ti] = []
 
-	var d0 := uv1 - uv0
-	var d1 := uv2 - uv0
-	var denom := d0.x * d1.y - d1.x * d0.y
-	if absf(denom) < 1e-9:
-		return
-	var inv_denom := 1.0 / denom
-	var gutter_px := 1.15 if use_nearest_filter else 1.45
-	var area_px := absf(denom) * float(TEX_SIZE)
-	var m0 := clampf(gutter_px * maxf(uv1.distance_to(uv2), 1e-5) / maxf(area_px, 1e-4), 0.02, 0.45)
-	var m1 := clampf(gutter_px * maxf(uv2.distance_to(uv0), 1e-5) / maxf(area_px, 1e-4), 0.02, 0.45)
-	var m2 := clampf(gutter_px * maxf(uv0.distance_to(uv1), 1e-5) / maxf(area_px, 1e-4), 0.02, 0.45)
-	var inv_tex := 1.0 / float(TEX_SIZE)
+	var inv_tex := 1.0 / float(tex_size)
 
-	for py in range(py_min, py_max + 1):
-		var v_coord := (float(py) + 0.5) * inv_tex
-		for px in range(px_min, px_max + 1):
-			var u_coord := (float(px) + 0.5) * inv_tex
-			var d2 := Vector2(u_coord, v_coord) - uv0
-			var w1 := (d2.x * d1.y - d1.x * d2.y) * inv_denom
-			var w2 := (d0.x * d2.y - d2.x * d0.y) * inv_denom
-			var w0 := 1.0 - w1 - w2
-			if w0 < -m0 or w1 < -m1 or w2 < -m2:
+	# Pass 1: Strict interior texel ownership + 3D world-space position cache
+	for ti in range(tris.size()):
+		var tri := tris[ti]
+		var uv0: Vector2 = tri["uv0"]
+		var uv1: Vector2 = tri["uv1"]
+		var uv2: Vector2 = tri["uv2"]
+
+		var d0 := uv1 - uv0
+		var d1 := uv2 - uv0
+		var denom := d0.x * d1.y - d1.x * d0.y
+		if absf(denom) < 1e-9:
+			continue
+		var inv_denom := 1.0 / denom
+
+		var v0: Vector3 = tri["v0"]
+		var v1: Vector3 = tri["v1"]
+		var v2: Vector3 = tri["v2"]
+
+		var min_u := minf(uv0.x, minf(uv1.x, uv2.x))
+		var max_u := maxf(uv0.x, maxf(uv1.x, uv2.x))
+		var min_v := minf(uv0.y, minf(uv1.y, uv2.y))
+		var max_v := maxf(uv0.y, maxf(uv1.y, uv2.y))
+
+		var px_min := clampi(int(floor(min_u * float(tex_size))), 0, tex_size - 1)
+		var px_max := clampi(int(ceil(max_u * float(tex_size))), 0, tex_size - 1)
+		var py_min := clampi(int(floor(min_v * float(tex_size))), 0, tex_size - 1)
+		var py_max := clampi(int(ceil(max_v * float(tex_size))), 0, tex_size - 1)
+
+		var t_list: Array = tri_texel_lists[ti]
+		for py in range(py_min, py_max + 1):
+			var v_coord := (float(py) + 0.5) * inv_tex
+			var row_off := py * tex_size
+			for px in range(px_min, px_max + 1):
+				var u_coord := (float(px) + 0.5) * inv_tex
+				var d2 := Vector2(u_coord, v_coord) - uv0
+				var w1 := (d2.x * d1.y - d1.x * d2.y) * inv_denom
+				var w2 := (d0.x * d2.y - d2.x * d0.y) * inv_denom
+				var w0 := 1.0 - w1 - w2
+				if w0 >= 0.0 and w1 >= 0.0 and w2 >= 0.0:
+					var idx := row_off + px
+					owner[idx] = ti
+					texel_pos[idx] = v0 * w0 + v1 * w1 + v2 * w2
+					t_list.append(idx)
+
+	# Pass 2: Conservative coverage for sub-pixel/sliver triangles
+	for ti in range(tris.size()):
+		var t_list: Array = tri_texel_lists[ti]
+		if not t_list.is_empty():
+			continue
+		var tri := tris[ti]
+		var c_uv: Vector2 = ((tri["uv0"] as Vector2) + (tri["uv1"] as Vector2) + (tri["uv2"] as Vector2)) / 3.0
+		var cx := clampi(int(floor(c_uv.x * float(tex_size))), 0, tex_size - 1)
+		var cy := clampi(int(floor(c_uv.y * float(tex_size))), 0, tex_size - 1)
+		var c_pos: Vector3 = ((tri["v0"] as Vector3) + (tri["v1"] as Vector3) + (tri["v2"] as Vector3)) / 3.0
+
+		var chosen := -1
+		var offsets: Array[int] = [0, -1, 1]
+		for oy in offsets:
+			for ox in offsets:
+				var nx: int = cx + ox
+				var ny: int = cy + oy
+				if nx >= 0 and nx < tex_size and ny >= 0 and ny < tex_size:
+					var n_idx := ny * tex_size + nx
+					if owner[n_idx] == -1:
+						chosen = n_idx
+						break
+			if chosen >= 0:
+				break
+
+		if chosen >= 0:
+			owner[chosen] = ti
+			texel_pos[chosen] = c_pos
+			t_list.append(chosen)
+		else:
+			var fallback_idx := cy * tex_size + cx
+			t_list.append(fallback_idx)
+
+	var tri_texels: Array[PackedInt32Array] = []
+	tri_texels.resize(tris.size())
+	for ti in range(tris.size()):
+		tri_texels[ti] = PackedInt32Array(tri_texel_lists[ti])
+
+	# Pass 3: Blender-style UV seam bleed map (nearest owned texel within 2px for each unowned gutter texel)
+	var bleed_lists: Dictionary = {}
+	for py in range(tex_size):
+		var row_off := py * tex_size
+		for px in range(tex_size):
+			var idx := row_off + px
+			if owner[idx] != -1:
 				continue
-			if alpha >= 0.99:
-				img.set_pixel(px, py, target_rgb)
-			else:
-				var existing := img.get_pixel(px, py)
-				img.set_pixel(px, py, existing.lerp(target_rgb, alpha))
+			var best_src := -1
+			var best_d_sq := 99
+			for dy in range(-2, 3):
+				var sy := py + dy
+				if sy < 0 or sy >= tex_size:
+					continue
+				var s_row := sy * tex_size
+				for dx in range(-2, 3):
+					var d_sq := dx * dx + dy * dy
+					if d_sq == 0 or d_sq > 5 or d_sq >= best_d_sq:
+						continue
+					var sx := px + dx
+					if sx < 0 or sx >= tex_size:
+						continue
+					var s_idx := s_row + sx
+					if owner[s_idx] != -1:
+						best_d_sq = d_sq
+						best_src = s_idx
+			if best_src >= 0:
+				if not bleed_lists.has(best_src):
+					bleed_lists[best_src] = []
+				(bleed_lists[best_src] as Array).append(idx)
+
+	var bleed_map: Dictionary = {}
+	for src_idx in bleed_lists.keys():
+		bleed_map[src_idx] = PackedInt32Array(bleed_lists[src_idx])
+
+	return {
+		"owner_tri": owner,
+		"texel_pos": texel_pos,
+		"tri_texels": tri_texels,
+		"bleed_map": bleed_map
+	}
+
+
+func _fill_triangle_texels(img: Image, owned_texels: PackedInt32Array, bleed_map: Dictionary, target_rgb: Color, alpha: float) -> void:
+	for tex_idx in owned_texels:
+		var px := tex_idx % TEX_SIZE
+		var py := tex_idx / TEX_SIZE
+		var final_col: Color
+		if alpha >= 0.99:
+			final_col = target_rgb
+		else:
+			final_col = img.get_pixel(px, py).lerp(target_rgb, alpha)
+		img.set_pixel(px, py, final_col)
+		if bleed_map.has(tex_idx):
+			for g_idx in (bleed_map[tex_idx] as PackedInt32Array):
+				img.set_pixel(g_idx % TEX_SIZE, g_idx / TEX_SIZE, final_col)
+
+
+func get_uv_target_names() -> Array[String]:
+	var names: Array[String] = []
+	for i in range(_targets.size()):
+		var mi: MeshInstance3D = _targets[i]["mesh_instance"]
+		names.append(mi.name if mi != null else "Mesh %d" % (i + 1))
+	return names
+
+
+func generate_uv_preview_image(target_idx: int = 0, mode: int = 0) -> Dictionary:
+	if target_idx < 0 or target_idx >= _targets.size():
+		return {"image": null, "tri_count": 0, "chart_count": 0, "tex_size": TEX_SIZE}
+
+	var target := _targets[target_idx]
+	var tris: Array[Dictionary] = target["triangles"]
+	var src_img: Image = target["image"]
+	var preview_size := mini(TEX_SIZE, 1024)
+	var out_img: Image
+
+	if mode == 1 or mode == 2:
+		out_img = src_img.duplicate()
+		if out_img.get_width() != preview_size:
+			out_img.resize(preview_size, preview_size, Image.INTERPOLATE_NEAREST)
+	else:
+		out_img = Image.create(preview_size, preview_size, false, Image.FORMAT_RGBA8)
+		out_img.fill(Color(0.11, 0.12, 0.15, 1.0))
+
+	# Detect UV charts by shared quantized UV edges
+	var tri_count := tris.size()
+	var tri_to_chart := PackedInt32Array()
+	tri_to_chart.resize(tri_count)
+	tri_to_chart.fill(-1)
+	var chart_count := 0
+
+	if tri_count > 0:
+		var uv_edge_map: Dictionary = {}
+		var uv_neighbors: Array = []
+		uv_neighbors.resize(tri_count)
+		for ti in range(tri_count):
+			uv_neighbors[ti] = []
+			var tri := tris[ti]
+			var uv0: Vector2 = tri["uv0"]
+			var uv1: Vector2 = tri["uv1"]
+			var uv2: Vector2 = tri["uv2"]
+			var q0 := Vector2i(int(round(uv0.x * 4096.0)), int(round(uv0.y * 4096.0)))
+			var q1 := Vector2i(int(round(uv1.x * 4096.0)), int(round(uv1.y * 4096.0)))
+			var q2 := Vector2i(int(round(uv2.x * 4096.0)), int(round(uv2.y * 4096.0)))
+			var k0 := _uv_edge_key(q0, q1)
+			var k1 := _uv_edge_key(q1, q2)
+			var k2 := _uv_edge_key(q2, q0)
+			for k in [k0, k1, k2]:
+				if not uv_edge_map.has(k):
+					uv_edge_map[k] = []
+				(uv_edge_map[k] as Array).append(ti)
+
+		for arr_val in uv_edge_map.values():
+			var arr: Array = arr_val
+			if arr.size() == 2:
+				var a: int = arr[0]
+				var b: int = arr[1]
+				(uv_neighbors[a] as Array).append(b)
+				(uv_neighbors[b] as Array).append(a)
+			elif arr.size() > 2:
+				for ia in range(arr.size()):
+					var a: int = arr[ia]
+					for ib in range(ia + 1, arr.size()):
+						var b: int = arr[ib]
+						(uv_neighbors[a] as Array).append(b)
+						(uv_neighbors[b] as Array).append(a)
+
+		for seed_ti in range(tri_count):
+			if tri_to_chart[seed_ti] >= 0:
+				continue
+			tri_to_chart[seed_ti] = chart_count
+			var queue: Array[int] = [seed_ti]
+			var head := 0
+			while head < queue.size():
+				var curr: int = queue[head]
+				head += 1
+				for nb_val in (uv_neighbors[curr] as Array):
+					var nb: int = nb_val
+					if tri_to_chart[nb] < 0:
+						tri_to_chart[nb] = chart_count
+						queue.append(nb)
+			chart_count += 1
+
+	if mode == 0 and tri_count > 0:
+		# Fill each chart's owned texels with a distinct HSV color
+		var owner_tri: PackedInt32Array = target["owner_tri"]
+		var scale_f := float(preview_size) / float(TEX_SIZE)
+		if preview_size == TEX_SIZE:
+			for idx in range(owner_tri.size()):
+				var ti: int = owner_tri[idx]
+				if ti >= 0:
+					var cid: int = tri_to_chart[ti]
+					var hue := fmod(float(cid) * 0.61803398875, 1.0)
+					var col := Color.from_hsv(hue, 0.62, 0.86, 1.0)
+					out_img.set_pixel(idx % TEX_SIZE, idx / TEX_SIZE, col)
+		else:
+			for py in range(preview_size):
+				var sy := mini(int(float(py) / scale_f), TEX_SIZE - 1)
+				for px in range(preview_size):
+					var sx := mini(int(float(px) / scale_f), TEX_SIZE - 1)
+					var ti: int = owner_tri[sy * TEX_SIZE + sx]
+					if ti >= 0:
+						var cid: int = tri_to_chart[ti]
+						var hue := fmod(float(cid) * 0.61803398875, 1.0)
+						out_img.set_pixel(px, py, Color.from_hsv(hue, 0.62, 0.86, 1.0))
+
+	if mode == 0 or mode == 1:
+		var wire_col := Color(0.98, 0.99, 1.0, 0.85) if mode == 0 else Color(0.25, 0.95, 1.0, 0.9)
+		var f_sz := float(preview_size - 1)
+		for tri in tris:
+			var uv0: Vector2 = tri["uv0"]
+			var uv1: Vector2 = tri["uv1"]
+			var uv2: Vector2 = tri["uv2"]
+			var x0 := clampi(int(round(uv0.x * f_sz)), 0, preview_size - 1)
+			var y0 := clampi(int(round(uv0.y * f_sz)), 0, preview_size - 1)
+			var x1 := clampi(int(round(uv1.x * f_sz)), 0, preview_size - 1)
+			var y1 := clampi(int(round(uv1.y * f_sz)), 0, preview_size - 1)
+			var x2 := clampi(int(round(uv2.x * f_sz)), 0, preview_size - 1)
+			var y2 := clampi(int(round(uv2.y * f_sz)), 0, preview_size - 1)
+			_draw_line_on_image(out_img, x0, y0, x1, y1, wire_col)
+			_draw_line_on_image(out_img, x1, y1, x2, y2, wire_col)
+			_draw_line_on_image(out_img, x2, y2, x0, y0, wire_col)
+
+	return {
+		"image": out_img,
+		"tri_count": tri_count,
+		"chart_count": chart_count,
+		"tex_size": TEX_SIZE
+	}
+
+
+static func _uv_edge_key(a: Vector2i, b: Vector2i) -> String:
+	var first := a
+	var second := b
+	if b.x < a.x or (b.x == a.x and b.y < a.y):
+		first = b
+		second = a
+	return "%d,%d|%d,%d" % [first.x, first.y, second.x, second.y]
+
+
+static func _draw_line_on_image(img: Image, x0: int, y0: int, x1: int, y1: int, col: Color) -> void:
+	var dx := absi(x1 - x0)
+	var dy := -absi(y1 - y0)
+	var sx := 1 if x0 < x1 else -1
+	var sy := 1 if y0 < y1 else -1
+	var err := dx + dy
+	var cx := x0
+	var cy := y0
+	while true:
+		var prev := img.get_pixel(cx, cy)
+		img.set_pixel(cx, cy, prev.lerp(col, col.a))
+		if cx == x1 and cy == y1:
+			break
+		var e2 := 2 * err
+		if e2 >= dy:
+			err += dy
+			cx += sx
+		if e2 <= dx:
+			err += dx
+			cy += sy
