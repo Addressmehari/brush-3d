@@ -27,6 +27,15 @@ func _ready() -> void:
 	home_sphere_btn.pressed.connect(func(): new_sample_requested.emit("sphere"))
 	home_cube_btn.pressed.connect(func(): new_sample_requested.emit("cube"))
 	home_torus_btn.pressed.connect(func(): new_sample_requested.emit("torus"))
+
+	var home_frame_btn := Button.new()
+	home_frame_btn.name = "HomeFrameBtn"
+	home_frame_btn.text = "Frame"
+	home_frame_btn.custom_minimum_size = home_torus_btn.custom_minimum_size
+	home_frame_btn.size_flags_vertical = home_torus_btn.size_flags_vertical
+	home_frame_btn.pressed.connect(func(): new_sample_requested.emit("frame"))
+	home_torus_btn.get_parent().add_child(home_frame_btn)
+
 	search_input.text_changed.connect(func(_t: String): _render_grid())
 
 

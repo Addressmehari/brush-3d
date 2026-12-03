@@ -198,6 +198,23 @@ static func _bake_skinned_meshes(root: Node3D) -> void:
 
 
 static func create_sample_model(kind: String = "sphere") -> Node3D:
+	if kind == "frame":
+		var frame_root: Node3D = null
+		if ResourceLoader.exists("res://assets/models/frame.glb"):
+			var packed := ResourceLoader.load("res://assets/models/frame.glb")
+			if packed is PackedScene:
+				var inst := (packed as PackedScene).instantiate()
+				if inst is Node3D:
+					frame_root = inst as Node3D
+		if frame_root == null:
+			var imp := import_model("res://assets/models/frame.glb")
+			if imp["ok"] and imp["node"] is Node3D:
+				frame_root = imp["node"] as Node3D
+		if frame_root != null:
+			frame_root.name = "Sample_frame"
+			prepare_and_normalize_model(frame_root)
+			return frame_root
+
 	var root := Node3D.new()
 	root.name = "Sample_%s" % kind
 

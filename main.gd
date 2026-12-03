@@ -101,7 +101,7 @@ var _project_dirty: bool = false
 var _auto_save_timer: Timer
 var _tool_mode: ToolMode = ToolMode.PAINT
 var _active_tool: ActiveTool = ActiveTool.BRUSH
-var _sample_kinds := ["sphere", "cube", "torus"]
+var _sample_kinds := ["sphere", "cube", "torus", "frame"]
 var _sample_idx := 0
 
 # Input tracking
