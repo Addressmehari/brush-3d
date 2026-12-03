@@ -5,6 +5,7 @@ extends Node3D
 ## Uses a 3D spatial grid, normal culling, and batched texture updates for smooth mobile performance.
 
 signal stroke_started
+signal stroke_progressed
 signal model_hovered(hitting: bool)
 signal history_changed
 signal parts_changed
@@ -599,11 +600,16 @@ func paint_at_screen_pos(camera: Camera3D, screen_pos: Vector2, is_continuation:
 			_has_mid = true
 
 	# Batch GPU texture upload once per frame
+	var any_dirty := false
 	for target in _targets:
 		if target["dirty"]:
 			var tex: ImageTexture = target["texture"]
 			tex.update(target["image"])
 			target["dirty"] = false
+			any_dirty = true
+
+	if any_dirty and is_continuation:
+		stroke_progressed.emit()
 
 	_last_hit_pos = hit_pos
 	_last_hit_normal = hit_normal
@@ -719,8 +725,8 @@ func _paint_triangle_texels(img: Image, base_img: Image, texel_pos: PackedVector
 				img.set_pixel(g_idx % TEX_SIZE, g_idx / TEX_SIZE, final_col)
 		changed = true
 
-	# Sub-texel fallback for ultra-micro tips so strokes never drop pixels on 512px textures
-	if not changed and nearest_tex_idx >= 0 and nearest_dist_sq <= maxf(r_sq * 2.5, 0.000144):
+	# Sub-texel fallback only for ultra-micro tips so normal strokes never paint stray dots outside radius
+	if not changed and r <= 0.014 and nearest_tex_idx >= 0 and nearest_dist_sq <= 0.000144:
 		var px := nearest_tex_idx % TEX_SIZE
 		var py := nearest_tex_idx / TEX_SIZE
 		var final_col: Color

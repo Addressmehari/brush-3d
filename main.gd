@@ -152,6 +152,18 @@ var _slider_hud: PanelContainer
 var _slider_hud_dot: Panel
 var _slider_hud_label: Label
 var _active_hud_slider: SmoothVerticalSlider = null
+var _timelapse: TimelapseRecorder
+var _tl_modal: PanelContainer
+var _tl_tex_rect: TextureRect
+var _tl_play_btn: Button
+var _tl_scrubber: HSlider
+var _tl_frame_label: Label
+var _tl_speed_option: OptionButton
+var _tl_turntable_check: CheckButton
+var _tl_timer: Timer
+var _tl_playing: bool = false
+var _tl_index: int = 0
+var _suppress_tl_capture: bool = false
 
 
 func _ready() -> void:
@@ -201,6 +213,7 @@ func _ready() -> void:
 	more_popup.add_item("Reset Camera View", 3)
 	more_popup.add_item("Settings...", 6)
 	more_popup.add_item("View UV & Charts...", 7)
+	more_popup.add_item("Time-Lapse Replay...", 8)
 	more_popup.add_separator()
 	more_popup.add_item("Clear All Paint", 4)
 	more_popup.add_item("Hide UI (Full Screen)", 5)
@@ -226,6 +239,10 @@ func _ready() -> void:
 	if exp_sb:
 		quick_export_btn.add_theme_stylebox_override("normal", exp_sb)
 	paint_canvas.history_changed.connect(_on_history_changed)
+	paint_canvas.stroke_progressed.connect(func():
+		if _timelapse and not _suppress_tl_capture and not projects_home.visible:
+			_timelapse.capture_stroke_progress(85)
+	)
 	paint_canvas.parts_changed.connect(_refresh_parts_inspector)
 	get_viewport().size_changed.connect(_update_responsive_layout)
 
@@ -256,6 +273,9 @@ func _ready() -> void:
 	_build_android_import_modal()
 	_build_uv_modal()
 	_build_loading_screen()
+	_timelapse = TimelapseRecorder.new()
+	add_child(_timelapse)
+	_build_timelapse_modal()
 
 	# Wire ProjectsHome & ResolutionModal buttons
 	res_128_btn.pressed.connect(func(): _on_resolution_chosen(128))
@@ -610,6 +630,8 @@ func _on_more_menu_selected(id: int) -> void:
 			_fade_in_control(settings_modal, 0.14)
 		7:
 			_open_uv_modal()
+		8:
+			_open_timelapse_modal()
 
 
 func _sync_settings_ui() -> void:
@@ -1011,6 +1033,8 @@ func _on_history_changed() -> void:
 		_project_dirty = true
 		status_label.text = "%s • Editing..." % _active_project_name
 		_auto_save_timer.start()
+		if _timelapse and not _suppress_tl_capture:
+			_timelapse.capture_frame()
 
 
 func _on_auto_save_timeout() -> void:
@@ -1025,7 +1049,8 @@ func _perform_auto_save() -> void:
 		return
 	var thumb := _capture_thumbnail()
 	var filter_str := "nearest" if paint_canvas.use_nearest_filter else "linear"
-	var res := ProjectStorage.save_project(_active_project_id, _active_project_name, _current_model, paint_canvas.get_base_images(), thumb, _active_tex_size, filter_str, paint_canvas.get_painted_images())
+	var tl_frames: Array[PackedByteArray] = _timelapse.get_frames() if _timelapse else []
+	var res := ProjectStorage.save_project(_active_project_id, _active_project_name, _current_model, paint_canvas.get_base_images(), thumb, _active_tex_size, filter_str, paint_canvas.get_painted_images(), tl_frames)
 	if res["ok"]:
 		_project_dirty = false
 		status_label.text = "%s • Saved" % _active_project_name
@@ -1079,6 +1104,7 @@ func _on_load_project(project_id: String) -> void:
 	await get_tree().process_frame
 
 	var paint_imgs: Array[Image] = res.get("paint_images", [])
+	_suppress_tl_capture = true
 	_show_editor_ui()
 	_set_active_model(res["node"], "%s • Saved" % _active_project_name, saved_tex, not paint_imgs.is_empty())
 	var base_imgs: Array[Image] = res["base_images"]
@@ -1086,6 +1112,15 @@ func _on_load_project(project_id: String) -> void:
 		paint_canvas.set_base_images(base_imgs)
 	if not paint_imgs.is_empty():
 		paint_canvas.set_painted_images(paint_imgs)
+	_suppress_tl_capture = false
+
+	if _timelapse:
+		var saved_tl: Array[PackedByteArray] = res.get("timelapse_frames", [])
+		if not saved_tl.is_empty():
+			_timelapse.set_frames(saved_tl)
+		else:
+			_timelapse.clear_frames()
+			_timelapse.capture_frame()
 
 	_update_loading_screen("Opening editor...", 100.0)
 	await get_tree().process_frame
@@ -1661,6 +1696,202 @@ func _build_loading_screen() -> void:
 	$UI.add_child(_loading_overlay)
 
 
+func _build_timelapse_modal() -> void:
+	_tl_timer = Timer.new()
+	_tl_timer.wait_time = 1.0 / 24.0
+	_tl_timer.timeout.connect(_on_tl_tick)
+	add_child(_tl_timer)
+
+	_tl_modal = PanelContainer.new()
+	_tl_modal.name = "TimelapseModal"
+	_tl_modal.visible = false
+	_tl_modal.z_index = 105
+	_tl_modal.anchor_left = 0.5
+	_tl_modal.anchor_top = 0.5
+	_tl_modal.anchor_right = 0.5
+	_tl_modal.anchor_bottom = 0.5
+	_tl_modal.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_tl_modal.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_tl_modal.custom_minimum_size = Vector2(420, 510)
+	_tl_modal.offset_left = -220
+	_tl_modal.offset_top = -265
+	_tl_modal.offset_right = 220
+	_tl_modal.offset_bottom = 265
+
+	var panel_sb := StyleBoxFlat.new()
+	panel_sb.bg_color = Color(0.10, 0.115, 0.155, 0.98)
+	panel_sb.border_width_left = 1
+	panel_sb.border_width_top = 1
+	panel_sb.border_width_right = 1
+	panel_sb.border_width_bottom = 1
+	panel_sb.border_color = Color(1, 1, 1, 0.14)
+	panel_sb.set_corner_radius_all(14)
+	panel_sb.content_margin_left = 14
+	panel_sb.content_margin_right = 14
+	panel_sb.content_margin_top = 14
+	panel_sb.content_margin_bottom = 14
+	_tl_modal.add_theme_stylebox_override("panel", panel_sb)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 8)
+	_tl_modal.add_child(vbox)
+
+	var header := HBoxContainer.new()
+	vbox.add_child(header)
+
+	var title := Label.new()
+	title.text = "Time-Lapse Replay"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 16)
+	header.add_child(title)
+
+	var close_btn := Button.new()
+	close_btn.text = "Close"
+	close_btn.pressed.connect(func():
+		_tl_playing = false
+		_tl_timer.stop()
+		_tl_modal.visible = false
+	)
+	header.add_child(close_btn)
+
+	var tex_bg := ColorRect.new()
+	tex_bg.color = Color(0.06, 0.07, 0.095, 1.0)
+	tex_bg.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tex_bg.custom_minimum_size = Vector2(360, 340)
+	vbox.add_child(tex_bg)
+
+	_tl_tex_rect = TextureRect.new()
+	_tl_tex_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_tl_tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_tl_tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tex_bg.add_child(_tl_tex_rect)
+
+	_tl_scrubber = HSlider.new()
+	_tl_scrubber.min_value = 0
+	_tl_scrubber.max_value = 0
+	_tl_scrubber.step = 1
+	_tl_scrubber.value_changed.connect(func(v: float):
+		_tl_index = int(v)
+		_show_tl_frame(_tl_index)
+	)
+	vbox.add_child(_tl_scrubber)
+
+	var ctrl_row := HBoxContainer.new()
+	ctrl_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(ctrl_row)
+
+	_tl_play_btn = Button.new()
+	_tl_play_btn.text = "Play"
+	_tl_play_btn.custom_minimum_size = Vector2(72, 34)
+	_tl_play_btn.pressed.connect(_toggle_tl_play)
+	ctrl_row.add_child(_tl_play_btn)
+
+	_tl_frame_label = Label.new()
+	_tl_frame_label.text = "0 / 0"
+	_tl_frame_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tl_frame_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ctrl_row.add_child(_tl_frame_label)
+
+	_tl_speed_option = OptionButton.new()
+	_tl_speed_option.add_item("0.5x", 0)
+	_tl_speed_option.add_item("1x", 1)
+	_tl_speed_option.add_item("2x", 2)
+	_tl_speed_option.selected = 1
+	_tl_speed_option.item_selected.connect(func(idx: int):
+		var fps := 12.0 if idx == 0 else (40.0 if idx == 2 else 24.0)
+		_tl_timer.wait_time = 1.0 / fps
+	)
+	ctrl_row.add_child(_tl_speed_option)
+
+	var bottom_row := HBoxContainer.new()
+	bottom_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(bottom_row)
+
+	_tl_turntable_check = CheckButton.new()
+	_tl_turntable_check.text = "Turntable Spin"
+	_tl_turntable_check.button_pressed = true
+	_tl_turntable_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tl_turntable_check.toggled.connect(func(on: bool):
+		if _timelapse:
+			_timelapse.turntable_enabled = on
+	)
+	bottom_row.add_child(_tl_turntable_check)
+
+	var export_btn := Button.new()
+	export_btn.text = "Export Frames"
+	export_btn.pressed.connect(_export_timelapse_frames)
+	bottom_row.add_child(export_btn)
+
+	$UI.add_child(_tl_modal)
+
+
+func _open_timelapse_modal() -> void:
+	if _tl_modal == null or _timelapse == null:
+		return
+	var count := _timelapse.get_frame_count()
+	_tl_scrubber.max_value = maxi(count - 1, 0)
+	_tl_index = 0
+	_tl_scrubber.set_value_no_signal(0)
+	_show_tl_frame(0)
+	_tl_playing = count > 1
+	_tl_play_btn.text = "Pause" if _tl_playing else "Play"
+	if _tl_playing:
+		_tl_timer.start()
+	else:
+		_tl_timer.stop()
+	_fade_in_control(_tl_modal, 0.14)
+
+
+func _toggle_tl_play() -> void:
+	if _timelapse == null or _timelapse.get_frame_count() <= 1:
+		return
+	_tl_playing = not _tl_playing
+	_tl_play_btn.text = "Pause" if _tl_playing else "Play"
+	if _tl_playing:
+		_tl_timer.start()
+	else:
+		_tl_timer.stop()
+
+
+func _on_tl_tick() -> void:
+	if _timelapse == null or _timelapse.get_frame_count() == 0:
+		return
+	_tl_index = (_tl_index + 1) % _timelapse.get_frame_count()
+	_tl_scrubber.set_value_no_signal(_tl_index)
+	_show_tl_frame(_tl_index)
+
+
+func _show_tl_frame(idx: int) -> void:
+	if _timelapse == null:
+		return
+	var count := _timelapse.get_frame_count()
+	if count == 0:
+		_tl_tex_rect.texture = null
+		_tl_frame_label.text = "No frames yet"
+		return
+	_tl_tex_rect.texture = _timelapse.get_frame_texture(idx)
+	_tl_frame_label.text = "%d / %d" % [idx + 1, count]
+
+
+func _export_timelapse_frames() -> void:
+	if _timelapse == null or _timelapse.get_frame_count() == 0:
+		_show_export_notice("Time-Lapse Empty", "Draw a few strokes first to record frames.")
+		return
+	var base_dir := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES)
+	if base_dir.is_empty():
+		base_dir = "user://"
+	var folder_name := "brush3d_timelapse_%s_%d" % [ProjectStorage.sanitize_id(_active_project_name), Time.get_unix_time_from_system()]
+	var out_dir := base_dir.path_join(folder_name)
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	var frames := _timelapse.get_frames()
+	for i in range(frames.size()):
+		var f := FileAccess.open(out_dir.path_join("frame_%04d.jpg" % i), FileAccess.WRITE)
+		if f:
+			f.store_buffer(frames[i])
+			f.close()
+	_show_export_notice("Time-Lapse Exported", "Saved %d frames to:\n%s" % [frames.size(), out_dir])
+
+
 func _show_loading_screen(title: String, step: String, pct: float) -> void:
 	if _loading_overlay == null:
 		return
@@ -1752,6 +1983,9 @@ func _load_sample_model(kind: String) -> void:
 	await get_tree().process_frame
 	var model := ModelImporter.create_sample_model(kind)
 	_set_active_model(model, _active_project_name, _active_tex_size)
+	if _timelapse:
+		_timelapse.clear_frames()
+		_timelapse.capture_frame()
 	_auto_save_timer.start()
 	_update_loading_screen("Opening editor...", 100.0)
 	await get_tree().process_frame
@@ -1792,6 +2026,9 @@ func _on_resolution_chosen(tex_size: int) -> void:
 
 		_show_editor_ui()
 		_set_active_model(res["node"], _active_project_name, _active_tex_size)
+		if _timelapse:
+			_timelapse.clear_frames()
+			_timelapse.capture_frame()
 		_auto_save_timer.start()
 
 		_update_loading_screen("Opening editor...", 100.0)
@@ -1813,6 +2050,9 @@ func _on_resolution_chosen(tex_size: int) -> void:
 		_show_editor_ui()
 		var model := ModelImporter.create_sample_model(kind)
 		_set_active_model(model, _active_project_name, _active_tex_size)
+		if _timelapse:
+			_timelapse.clear_frames()
+			_timelapse.capture_frame()
 		_auto_save_timer.start()
 
 		_update_loading_screen("Opening editor...", 100.0)

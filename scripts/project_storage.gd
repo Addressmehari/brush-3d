@@ -78,7 +78,7 @@ static func _read_project_metadata(path: String, fallback_id: String) -> Diction
 	return info
 
 
-static func save_project(project_id: String, display_name: String, model_root: Node3D, base_images: Array[Image], thumb_img: Image = null, tex_size: int = 512, filter_mode: String = "nearest", paint_images: Array[Image] = []) -> Dictionary:
+static func save_project(project_id: String, display_name: String, model_root: Node3D, base_images: Array[Image], thumb_img: Image = null, tex_size: int = 512, filter_mode: String = "nearest", paint_images: Array[Image] = [], timelapse_frames: Array[PackedByteArray] = []) -> Dictionary:
 	_ensure_dir()
 	var safe_id := sanitize_id(project_id)
 	var path := "%s/%s.b3d" % [PROJECTS_DIR, safe_id]
@@ -139,6 +139,14 @@ static func save_project(project_id: String, display_name: String, model_root: N
 		zip.write_file(p_img.save_png_to_buffer())
 		zip.close_file()
 
+	for i in range(timelapse_frames.size()):
+		var frame_bytes := timelapse_frames[i]
+		if frame_bytes.is_empty():
+			continue
+		zip.start_file("tl_%04d.jpg" % i)
+		zip.write_file(frame_bytes)
+		zip.close_file()
+
 	zip.close()
 	return {"ok": true, "id": safe_id, "name": meta["name"], "error": ""}
 
@@ -190,6 +198,12 @@ static func load_project(project_id: String) -> Dictionary:
 		else:
 			paint_imgs.append(null)
 		pidx += 1
+
+	var tl_frames: Array[PackedByteArray] = []
+	var tidx := 0
+	while reader.file_exists("tl_%04d.jpg" % tidx):
+		tl_frames.append(reader.read_file("tl_%04d.jpg" % tidx))
+		tidx += 1
 	reader.close()
 
 	var gltf := GLTFDocument.new()
@@ -202,7 +216,7 @@ static func load_project(project_id: String) -> Dictionary:
 	if root == null:
 		return {"ok": false, "error": "Failed to generate project scene"}
 
-	return {"ok": true, "id": safe_id, "name": display_name, "tex_size": tex_size, "filter_mode": filter_mode, "node": root, "base_images": base_imgs, "paint_images": paint_imgs, "error": ""}
+	return {"ok": true, "id": safe_id, "name": display_name, "tex_size": tex_size, "filter_mode": filter_mode, "node": root, "base_images": base_imgs, "paint_images": paint_imgs, "timelapse_frames": tl_frames, "error": ""}
 
 
 static func delete_project(project_id: String) -> bool:
